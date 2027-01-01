@@ -57,6 +57,10 @@ def _robots(url: str) -> RobotFileParser | None:
             reglas.parse([])  # sin robots.txt todo está permitido
         elif error.code in (401, 403):
             reglas = None
+        elif error.code == 429:  # quien llama debe dejar de pedir; sin caché
+            raise ErrorDescarga(
+                f"{url}: robots.txt respondió 429", error.code
+            ) from error
         else:
             return None  # puede ser pasajero: no se guarda
     except Exception:

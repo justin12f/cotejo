@@ -15,7 +15,14 @@ RASTREO = ("fbclid", "gclid")
 
 
 class ErrorFuente(Exception):
-    """El RSS de una fuente no se pudo bajar o no trae notas."""
+    """El RSS de una fuente no se pudo bajar o no trae notas.
+
+    `estado`: el HTTP, si el sitio respondió con un error.
+    """
+
+    def __init__(self, mensaje: str, estado: int | None = None):
+        super().__init__(mensaje)
+        self.estado = estado
 
 
 def normalizar(url: str) -> str:
@@ -53,7 +60,8 @@ def descubrir(fuente: Fuente) -> list[str]:
         contenido = _bajar(fuente.rss)
     except (OSError, HTTPException, ValueError) as error:
         raise ErrorFuente(
-            f"{fuente.nombre}: no se pudo bajar el RSS: {error}"
+            f"{fuente.nombre}: no se pudo bajar el RSS: {error}",
+            getattr(error, "code", None),  # solo HTTPError lo tiene
         ) from error
 
     # Como flujo: feedparser puede tomar unos bytes sueltos por URL o archivo.

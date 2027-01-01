@@ -329,3 +329,15 @@ def test_el_error_conserva_el_estado_http(red, ejecutar, codigo):
         obscura(URL)
 
     assert error.value.estado == codigo
+
+
+def test_un_429_en_robots_conserva_el_estado_y_no_queda_en_cache(red, ejecutar):
+    red.errores[ROBOTS] = estado_http(ROBOTS, 429)
+    with pytest.raises(ErrorDescarga, match="robots") as error:
+        obscura(URL)
+
+    assert error.value.estado == 429
+    assert ejecutar.llamadas == []
+
+    del red.errores[ROBOTS]
+    assert obscura(URL) == HTML

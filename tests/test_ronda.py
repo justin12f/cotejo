@@ -1,4 +1,7 @@
 from datetime import datetime, timedelta, timezone
+from email.message import Message
+from io import BytesIO
+from urllib.error import HTTPError
 
 import pytest
 
@@ -339,3 +342,31 @@ def test_los_403_deben_ser_seguidos(almacen, web):
     correr(almacen, web, fuentes=[UNA])
 
     assert web.pedidas == urls
+
+
+def test_un_429_en_el_rss_no_deja_pedir_ni_las_revisitas(
+    almacen, web, monkeypatch
+):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    web.pedidas.clear()
+
+    def limitado(url):
+        raise HTTPError(url, 429, "Too Many Requests", Message(), BytesIO(b""))
+
+    monkeypatch.setattr(descubrir, "_bajar", limitado)
+    resumen = correr(almacen, web, fuentes=[UNA], horas=7)
+
+    assert web.pedidas == []
+    assert resumen.errores == 2  # el RSS y el aviso
+    assert any("no se le pide más" in m for _, m in errores(almacen))
+
+
+def test_una_revisita_de_un_sitio_cerrado_no_cuenta_como_visita(almacen, web):
+    web.publicar(UNA, A, B)
+    correr(almacen, web, fuentes=[UNA])
+    web.paginas[A] = web.paginas[B] = ErrorDescarga("demasiadas", estado=429)
+
+    correr(almacen, web, fuentes=[UNA], horas=7)
+
+    assert set(almacen.por_revisar(INICIO + timedelta(hours=7))) == {A, B}

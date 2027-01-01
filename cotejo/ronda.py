@@ -170,12 +170,19 @@ def ronda(
             enlaces = descubrir(fuente)
         except Exception as error:  # sin RSS aún se pueden revisitar sus notas
             anotar_error(fuente.nombre, str(error))
+            bloqueo(
+                fuente.nombre,
+                urlsplit(fuente.rss).netloc.lower(),
+                getattr(error, "estado", None),
+            )
             enlaces = []
 
         for url in revisitas.get(fuente.nombre, []):
             intentar(url, fuente, descargar)
             # Aunque falle o no cambie cuenta como visita: no insistir enseguida.
-            almacen.marcar_visto(almacen.id_ultima(url), reloj())
+            # Con el sitio cerrado no: queda pendiente para otra ronda.
+            if urlsplit(url).netloc.lower() not in cerrados:
+                almacen.marcar_visto(almacen.id_ultima(url), reloj())
 
         guardadas = 0
         for url in enlaces:
