@@ -59,6 +59,25 @@ def test_historia_sale_en_orden_de_visto_en(db, capsys):
     assert "\x1b" not in salida  # el título viene de la web
 
 
+def test_historia_muestra_tambien_la_version_que_ya_no_lo_dice(db, capsys):
+    almacen = abrir(db)
+    corregida = nota("a", 3, "Corregida", "h9")
+    corregida.texto = "Ya sin la palabra."
+    almacen.guardar(corregida)
+    almacen.cerrar()
+
+    cli.main(["historia", "huachicol", "--db", db])
+
+    lineas = capsys.readouterr().out.splitlines()
+    assert len(lineas) == 4
+    assert lineas[0].startswith("#3 ") and lineas[0].endswith("[versión 1 de #3]")
+    assert lineas[3].startswith("#4 ") and lineas[3].endswith("[versión 2 de #3]")
+    assert "versión" not in lineas[1] + lineas[2]  # solo tienen una
+
+    cli.main(["buscar", "huachicol", "--db", db])
+    assert "Corregida" not in capsys.readouterr().out
+
+
 def test_buscar(db, capsys):
     cli.main(["buscar", "segunda", "--db", db])
 

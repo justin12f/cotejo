@@ -38,7 +38,7 @@ def _argumentos() -> argparse.ArgumentParser:
 
     for nombre, ayuda in (
         ("buscar", "notas que contienen un texto"),
-        ("historia", "cronología de un caso, con copias y parecidas"),
+        ("historia", "cronología de un caso, con versiones, copias y parecidas"),
     ):
         orden = comandos.add_parser(nombre, parents=[comun], help=ayuda)
         orden.add_argument("texto", metavar="TEXTO")
@@ -54,6 +54,8 @@ def _linea(fila: Fila) -> str:
     visto = fila.visto_en.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     partes = [f"#{fila.id}", visto, _legible(fila.fuente), _legible(fila.titulo),
               _legible(fila.url)]
+    if fila.versiones > 1:
+        partes.append(f"[versión {fila.version} de #{fila.primera_id}]")
     if fila.original_id is not None:
         relacion = "copia de" if fila.tipo == "copia" else "parecida a"
         partes.append(f"[{relacion} #{fila.original_id}]")
@@ -98,7 +100,8 @@ def main(argv: list[str] | None = None) -> None:
                 fuentes, almacen, descargadores, embeber, limite=args.limite
             )))
             return
-        filas = almacen.buscar(args.texto)
+        consulta = almacen.historia if args.comando == "historia" else almacen.buscar
+        filas = consulta(args.texto)
         for fila in filas:
             print(_linea(fila))
         if not filas:

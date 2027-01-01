@@ -136,12 +136,53 @@ def test_buscar_ordena_por_visto_en_no_por_fecha_declarada(almacen):
 def test_buscar_en_titulo_o_texto_sin_importar_mayusculas(almacen):
     ident = almacen.guardar(nota(titulo="Economía ÚLTIMA", texto="Sube el PESO"))
     esperada = Fila(
-        ident, "https://ejemplo.mx/a", "Medio de prueba", "Economía ÚLTIMA", AHORA, None, None
+        ident, "https://ejemplo.mx/a", "Medio de prueba", "Economía ÚLTIMA", AHORA, None, None,
+        version=1, versiones=1, primera_id=ident,
     )
 
     assert almacen.buscar("última") == [esperada]
     assert almacen.buscar("peso") == [esperada]
     assert almacen.buscar("dólar") == []
+
+
+def test_historia_da_todas_las_versiones_de_cada_url_que_coincide(almacen):
+    a1 = almacen.guardar(nota(texto="Caso huachicol"))
+    b1 = almacen.guardar(
+        nota(url="https://ejemplo.mx/b", texto="Otro tema", hash="b1",
+             visto_en=AHORA + timedelta(hours=1))
+    )
+    a2 = almacen.guardar(
+        nota(texto="Ya sin la palabra", hash="h2", visto_en=AHORA + timedelta(hours=2))
+    )
+    a3 = almacen.guardar(
+        nota(texto="HUACHICOL otra vez", hash="h3", visto_en=AHORA + timedelta(hours=3))
+    )
+    c1 = almacen.guardar(
+        nota(url="https://ejemplo.mx/c", titulo="Huachicol", hash="c1",
+             visto_en=AHORA + timedelta(minutes=90))
+    )
+
+    filas = almacen.historia("huachicol")
+
+    assert [(f.id, f.version, f.versiones, f.primera_id) for f in filas] == [
+        (a1, 1, 3, a1), (c1, 1, 1, c1), (a2, 2, 3, a1), (a3, 3, 3, a1),
+    ]
+    # buscar sigue dando solo las que lo contienen, con el mismo número.
+    assert [(f.id, f.version) for f in almacen.buscar("huachicol")] == [
+        (a1, 1), (c1, 1), (a3, 3),
+    ]
+    assert almacen.historia("otro")[0].id == b1
+    assert almacen.historia("nada") == []
+
+
+def test_historia_conserva_el_enlace(almacen):
+    original = almacen.guardar(nota())
+    copia = almacen.guardar(nota(url="https://ejemplo.mx/b"))
+    almacen.enlazar(copia, original, "copia", 1.0)
+
+    assert [(f.id, f.original_id, f.tipo) for f in almacen.historia("nota")] == [
+        (original, None, None), (copia, original, "copia"),
+    ]
 
 
 def test_buscar_trata_los_comodines_como_texto(almacen):

@@ -158,21 +158,33 @@ class AlmacenSQLite:
         )
         return [url for (url,) in filas]
 
-    def buscar(self, texto: str) -> list[Fila]:
+    def _filas(self, texto: str, filtro: str = "") -> list[Fila]:
         buscado = texto.casefold()
         filas = self._db.execute(
-            "SELECT n.id, n.url, n.fuente, n.titulo, n.visto_en,"
-            " e.original_id, e.tipo"
-            " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
-            " WHERE instr(plegar(n.titulo), ?) OR instr(plegar(n.texto), ?)"
-            " ORDER BY n.visto_en, n.id",
+            "WITH coincidentes AS (SELECT id, url FROM notas"
+            " WHERE instr(plegar(titulo), ?) OR instr(plegar(texto), ?)),"
+            " numeradas AS ("
+            "  SELECT id, url, fuente, titulo, visto_en,"
+            "  row_number() OVER (PARTITION BY url ORDER BY id) AS version,"
+            "  count(*) OVER (PARTITION BY url) AS versiones,"
+            "  min(id) OVER (PARTITION BY url) AS primera_id"
+            "  FROM notas WHERE url IN (SELECT url FROM coincidentes))"
+            " SELECT n.id, n.url, n.fuente, n.titulo, n.visto_en,"
+            " e.original_id, e.tipo, n.version, n.versiones, n.primera_id"
+            " FROM numeradas n LEFT JOIN enlaces e ON e.id = n.id"
+            f" {filtro} ORDER BY n.visto_en, n.id",
             (buscado, buscado),
         )
         return [
-            Fila(id, url, fuente, titulo, datetime.fromisoformat(visto),
-                 original, tipo)
-            for id, url, fuente, titulo, visto, original, tipo in filas
+            Fila(id, url, fuente, titulo, datetime.fromisoformat(visto), *resto)
+            for id, url, fuente, titulo, visto, *resto in filas
         ]
+
+    def buscar(self, texto: str) -> list[Fila]:
+        return self._filas(texto, "WHERE n.id IN (SELECT id FROM coincidentes)")
+
+    def historia(self, texto: str) -> list[Fila]:
+        return self._filas(texto)
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         with self._db:

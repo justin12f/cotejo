@@ -18,6 +18,9 @@ class Fila:
     visto_en: datetime
     original_id: int | None  # None si no está enlazada a otra nota
     tipo: str | None  # "copia" o "parecida"; None sin enlace
+    version: int  # 1 es la primera que se guardó de esa URL
+    versiones: int  # cuántas hay de esa URL
+    primera_id: int  # id de la versión 1
 
 
 class Almacen(Protocol):
@@ -50,6 +53,9 @@ class Almacen(Protocol):
 
     def buscar(self, texto: str) -> list[Fila]:
         """Busca en título y texto; ordena por `visto_en` ascendente."""
+
+    def historia(self, texto: str) -> list[Fila]:
+        """Como `buscar`, más las otras versiones de cada URL que coincide."""
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         """Guarda un error de captura."""
