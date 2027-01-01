@@ -164,8 +164,9 @@ Obscura 0.3.0, bge-m3 en la GPU integrada. Dos rondas con `--limite 20`.
 
 Estas cifras, y las de los medios, son **anteriores** a tres cambios: pausar entre
 todas las peticiones, consultar `robots.txt` para los RSS y usar `obscura mcp` en
-vez de `obscura fetch`. No se han vuelto a medir. Cada nota tardará al menos unos
-segundos más, y algún medio puede dejar de aparecer.
+vez de `obscura fetch`. Después solo se ha hecho una ronda corta, el mismo día, con
+`--limite 2`: 28 notas en 8 min 15 s (17.7 s por nota guardada), de los mismos 14
+medios. La Jornada volvió a responder 403 y ninguno prohíbe su RSS en `robots.txt`.
 
 | | Ronda 1 | Ronda 2 |
 |---|---|---|
@@ -224,7 +225,9 @@ notas de **dos** medios (MCCI y Expansión Política), varias solo de pasada.
   trae hora (sin zona, se toma como hora del centro de México) y solo como día si
   no la trae; una medianoche sin zona cuenta como día sin hora. Una fecha marcada
   como de modificación no se usa. Si la página no marca ninguna, puede salir de su
-  dirección o de una fecha suelta en el cuerpo, y no ser la de publicación.
+  dirección o de una fecha suelta en el cuerpo, y no ser la de publicación. En la
+  ronda corta, una de 28 salió en el futuro: probablemente el medio escribió la
+  hora UTC sin que la zona llegara a leerse.
 - El archivo demuestra lo que Cotejo vio, no que sea cierto ni quién lo publicó
   primero.
 - El texto de las notas es de sus autores. Se guarda para consulta local: no
