@@ -1,4 +1,5 @@
 import io
+from email.message import Message
 from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -62,41 +63,67 @@ def test_rss_roto_o_vacio_lanza_error_fuente(monkeypatch, archivo):
         descubrir(FUENTE)
 
 
-def test_descarga_con_limite_de_tiempo_y_user_agent(monkeypatch):
-    pedidos = []
+ROBOTS = "https://medio.example/robots.txt"
 
-    def abrir(peticion, timeout):
-        pedidos.append(
-            (peticion.full_url, peticion.get_header("User-agent"), timeout)
-        )
-        return io.BytesIO((DATOS / "rss_ejemplo.xml").read_bytes())
 
-    monkeypatch.setattr(modulo, "urlopen", abrir)
+def servir_en_red(red):
+    red.cuerpos[FUENTE.rss] = (DATOS / "rss_ejemplo.xml").read_bytes()
 
-    descubrir(FUENTE)
 
-    assert pedidos == [(FUENTE.rss, "cotejo/0.1", 20)]
+def test_consulta_robots_y_espera_antes_de_pedir_el_rss(red, reloj):
+    servir_en_red(red)
+
+    assert len(descubrir(FUENTE)) == 2
+
+    assert red.peticiones == [
+        (ROBOTS, "cotejo/0.1", 20), (FUENTE.rss, "cotejo/0.1", 20),
+    ]
+    assert reloj.pausas == [2]
+
+
+def test_un_rss_prohibido_por_robots_no_se_pide(red):
+    servir_en_red(red)
+    red.cuerpos[ROBOTS] = b"User-agent: *\nDisallow: /feed\n"
+
+    with pytest.raises(ErrorFuente, match="Ejemplo.*robots.txt no permite"):
+        descubrir(FUENTE)
+
+    assert red.urls() == [ROBOTS]
+
+
+def test_un_rss_que_redirige_a_una_ruta_prohibida_se_descarta(red):
+    servir_en_red(red)
+    red.destinos[FUENTE.rss] = "https://medio.example/privado"
+    red.cuerpos[ROBOTS] = b"User-agent: *\nDisallow: /privado\n"
+
+    with pytest.raises(ErrorFuente, match="robots.txt no permite"):
+        descubrir(FUENTE)
+
+
+@pytest.mark.parametrize("url", [ROBOTS, FUENTE.rss])
+def test_un_429_conserva_el_estado(red, url):
+    red.errores[url] = HTTPError(url, 429, "demasiadas", Message(), io.BytesIO())
+
+    with pytest.raises(ErrorFuente) as error:
+        descubrir(FUENTE)
+
+    assert error.value.estado == 429
 
 
 @pytest.mark.parametrize(
     "error",
     [
         URLError("sin red"),
-        HTTPError(FUENTE.rss, 500, "error interno", None, None),
+        HTTPError(FUENTE.rss, 500, "error interno", Message(), io.BytesIO()),
         TimeoutError("tardó demasiado"),
         IncompleteRead(b""),
     ],
 )
-def test_fallo_de_descarga_lanza_error_fuente(monkeypatch, error):
-    def abrir(peticion, timeout):
-        raise error
-
-    monkeypatch.setattr(modulo, "urlopen", abrir)
+def test_fallo_de_descarga_lanza_error_fuente(red, error):
+    red.errores[FUENTE.rss] = error
 
     with pytest.raises(ErrorFuente, match="Ejemplo"):
         descubrir(FUENTE)
-    if isinstance(error, HTTPError):
-        error.close()  # si no, avisa al recogerlo
 
 
 def test_error_del_lector_de_rss_lanza_error_fuente(monkeypatch):

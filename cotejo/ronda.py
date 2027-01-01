@@ -14,7 +14,6 @@ from cotejo.embeddings import Embeber, recordar
 from cotejo.limpiar import limpiar
 from cotejo.modelos import Fuente
 
-PAUSA_SEGUNDOS = 2
 FALLOS_OLLAMA = 3
 RECHAZOS_403 = 3
 
@@ -45,17 +44,16 @@ def ronda(
     embeber: Embeber,
     *,
     limite: int | None = None,
-    dormir: Callable[[float], None] = time.sleep,
     reloj: Callable[[], datetime] = _ahora,
 ) -> Resumen:
     """Captura las fuentes una tras otra; un fallo se registra y se sigue.
 
     Baja las URLs del RSS que no estén archivadas (como mucho `limite` notas
-    nuevas por fuente) y vuelve a visitar las que toque revisar.
+    nuevas por fuente) y vuelve a visitar las que toque revisar. Las pausas entre
+    peticiones las pone `cortesia`.
     """
     inicio = time.monotonic()
     resumen = Resumen()
-    sitios: set[str] = set()
     cerrados: set[str] = set()  # sitios a los que no se les pide más
     rechazos: dict[str, int] = {}  # 403 seguidos por sitio
     fallos_seguidos = 0
@@ -63,13 +61,6 @@ def ronda(
     def anotar_error(fuente: str, mensaje: str) -> None:
         almacen.registrar_error(fuente, mensaje)
         resumen.errores += 1
-
-    def pedir(url: str) -> None:
-        """Espera si a ese sitio ya se le pidió algo en esta ronda."""
-        sitio = urlsplit(url).netloc.lower()
-        if sitio in sitios:
-            dormir(PAUSA_SEGUNDOS)
-        sitios.add(sitio)
 
     def vectorizar(texto: str) -> list[float] | None:
         """`embeber`, sin insistir cuando Ollama no contesta."""
@@ -91,7 +82,6 @@ def ronda(
 
     def capturar(url: str, fuente: Fuente, descargar: Descargador) -> bool:
         """Visita una URL; True si guardó una nota de una URL nueva."""
-        pedir(url)
         nota = limpiar(descargar(url), url, fuente.nombre, reloj())
         if nota is None:
             resumen.descartadas += 1
@@ -165,7 +155,6 @@ def ronda(
             )
             continue
 
-        pedir(fuente.rss)
         try:
             enlaces = descubrir(fuente)
         except Exception as error:  # sin RSS aún se pueden revisitar sus notas

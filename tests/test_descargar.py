@@ -25,58 +25,6 @@ def estado_http(url, codigo):
     return HTTPError(url, codigo, "error", Message(), BytesIO(b""))
 
 
-class Respuesta(BytesIO):
-    def __init__(self, url, cuerpo=b""):
-        super().__init__(cuerpo)
-        self.url = url
-        self.leidos = 0
-
-    def read(self, *args):
-        datos = super().read(*args)
-        self.leidos += len(datos)
-        return datos
-
-    def geturl(self):
-        return self.url
-
-
-@pytest.fixture(autouse=True)
-def red(monkeypatch):
-    """Reemplaza urlopen: ninguna prueba toca la red."""
-
-    class Falsa:
-        def __init__(self):
-            self.peticiones = []
-            self.respuestas = []
-            self.errores = {}      # url -> excepción
-            self.destinos = {}     # url -> url final tras redirecciones
-            self.cuerpos = {}      # url -> bytes
-
-        def __call__(self, peticion, timeout):
-            url = peticion.full_url
-            self.peticiones.append(
-                (url, peticion.get_header("User-agent"), timeout)
-            )
-            if url in self.errores:
-                raise self.errores[url]
-            if url.endswith("/robots.txt") and url not in self.cuerpos:
-                raise estado_http(url, 404)
-            respuesta = Respuesta(
-                self.destinos.get(url, url),
-                self.cuerpos.get(url, b"<html>hola</html>"),
-            )
-            self.respuestas.append(respuesta)
-            return respuesta
-
-        def urls(self):
-            return [url for url, _, _ in self.peticiones]
-
-    falsa = Falsa()
-    monkeypatch.setattr(descargar, "urlopen", falsa)
-    monkeypatch.setattr(descargar, "_cache_robots", {})
-    return falsa
-
-
 @pytest.fixture
 def ejecutar(monkeypatch):
     """Reemplaza subprocess.run y anota cada llamada."""
@@ -222,6 +170,24 @@ def test_codifica_los_caracteres_no_ascii(red, ejecutar):
     assert ejecutar.llamadas[0][0][-1] == codificada
 
 
+def test_pausa_entre_robots_la_comprobacion_y_obscura(red, ejecutar, reloj):
+    red.cuerpos[ROBOTS] = b"User-agent: *\nCrawl-delay: 7\n"
+
+    obscura(URL)
+
+    assert reloj.pausas == [7, 7]
+    assert ejecutar.llamadas
+
+
+def test_un_comodin_de_robots_se_respeta_antes_de_pedir(red, ejecutar):
+    red.cuerpos[ROBOTS] = b"User-agent: *\nDisallow: /*ta$\n"
+
+    with pytest.raises(ErrorDescarga, match="robots"):
+        obscura(URL)
+
+    assert red.urls() == [ROBOTS]
+
+
 def test_baja_la_url_final_y_revisa_sus_reglas(red, ejecutar):
     final = "https://otro.mx/nota-final"
     red.destinos[URL] = final
@@ -279,19 +245,6 @@ def test_robots_inaccesible_prohibe(red, ejecutar, fallo):
     red.errores[ROBOTS] = fallo
 
     with pytest.raises(ErrorDescarga, match="robots"):
-        obscura(URL)
-
-    assert ejecutar.llamadas == []
-
-
-def test_robots_ilegible_para_el_analizador_prohibe(red, ejecutar, monkeypatch):
-    def fallar(self, lineas):
-        raise ValueError("roto")
-
-    monkeypatch.setattr(descargar.RobotFileParser, "parse", fallar)
-    red.cuerpos[ROBOTS] = b"x"
-
-    with pytest.raises(ErrorDescarga):
         obscura(URL)
 
     assert ejecutar.llamadas == []

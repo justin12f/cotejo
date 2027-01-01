@@ -8,7 +8,7 @@ import pytest
 from cotejo import descubrir
 from cotejo.descargar import ErrorDescarga
 from cotejo.modelos import Fuente
-from cotejo.ronda import PAUSA_SEGUNDOS, ronda
+from cotejo.ronda import ronda
 
 # vectores_recientes mide desde el reloj real.
 INICIO = datetime.now(timezone.utc)
@@ -79,7 +79,6 @@ def web(monkeypatch):
 
 
 def correr(almacen, web, fuentes=(UNA, DOS), embeber=None, horas=0, **opciones):
-    opciones.setdefault("dormir", lambda segundos: None)
     return ronda(
         list(fuentes),
         almacen,
@@ -285,22 +284,6 @@ def test_limite_de_notas_nuevas_por_fuente(almacen, web):
 
     assert resumen.nuevas == 2
     assert web.pedidas == [A, B, C]
-
-
-def test_pausa_entre_peticiones_al_mismo_sitio(almacen, web):
-    web.publicar(UNA, A, B)
-    web.publicar(DOS, "https://otro.mx/x")
-    eventos = []
-    descargar = web.descargar
-    web.descargar = lambda url: eventos.append(url) or descargar(url)
-
-    correr(almacen, web, dormir=eventos.append)
-
-    # El RSS ya fue una petición a una.mx; otro.mx se pide por primera vez.
-    assert eventos == [
-        PAUSA_SEGUNDOS, A, PAUSA_SEGUNDOS, B, "https://otro.mx/x",
-    ]
-    assert PAUSA_SEGUNDOS == 2
 
 
 def muchas(fuente, n):

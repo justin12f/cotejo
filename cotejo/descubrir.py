@@ -2,15 +2,14 @@
 
 from http.client import HTTPException
 from io import BytesIO
+from urllib.error import HTTPError
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import Request, urlopen
 
 import feedparser
 
+from cotejo.cortesia import ErrorDescarga, abrir, exigir_permiso
 from cotejo.modelos import Fuente
 
-AGENTE = "cotejo/0.1"
-ESPERA_SEGUNDOS = 20
 RASTREO = ("fbclid", "gclid")
 
 
@@ -49,19 +48,27 @@ def _es_rastreo(nombre: str) -> bool:
 
 
 def _bajar(url: str) -> bytes:
-    peticion = Request(url, headers={"User-Agent": AGENTE})
-    with urlopen(peticion, timeout=ESPERA_SEGUNDOS) as respuesta:
-        return respuesta.read()
+    exigir_permiso(url)
+    with abrir(url) as respuesta:
+        contenido = respuesta.read()
+        final = respuesta.geturl()
+    exigir_permiso(final)
+    return contenido
 
 
 def descubrir(fuente: Fuente) -> list[str]:
     """Enlaces de las notas del RSS, normalizados, sin repetir y en orden."""
     try:
         contenido = _bajar(fuente.rss)
+    except ErrorDescarga as error:  # robots.txt
+        raise ErrorFuente(f"{fuente.nombre}: {error}", error.estado) from error
     except (OSError, HTTPException, ValueError) as error:
+        estado = None
+        if isinstance(error, HTTPError):
+            estado = error.code
+            error.close()
         raise ErrorFuente(
-            f"{fuente.nombre}: no se pudo bajar el RSS: {error}",
-            getattr(error, "code", None),  # solo HTTPError lo tiene
+            f"{fuente.nombre}: no se pudo bajar el RSS: {error}", estado
         ) from error
 
     # Como flujo: feedparser puede tomar unos bytes sueltos por URL o archivo.
