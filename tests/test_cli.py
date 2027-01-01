@@ -29,6 +29,13 @@ def sin_cotejo_db(monkeypatch):
     monkeypatch.delenv("COTEJO_DB", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def sin_ollama(monkeypatch):
+    """Ninguna prueba llama al Ollama de la máquina."""
+    monkeypatch.delenv("COTEJO_MODELO", raising=False)
+    monkeypatch.setattr(cli, "embeber", lambda texto: None)
+
+
 @pytest.fixture
 def db(destino):
     almacen = abrir(destino)
@@ -150,7 +157,6 @@ def test_ronda_imprime_el_resumen(tmp_path, monkeypatch, capsys):
         "obscura",
         lambda url: f"<html><body><article><p>{url} {parrafo}</p></article></body></html>",
     )
-    monkeypatch.setattr(cli, "embeber", lambda texto: None)
     db = str(tmp_path / "r.db")
 
     cli.main(["ronda", "--fuentes", str(fuentes), "--db", db, "--limite", "2"])
@@ -158,8 +164,19 @@ def test_ronda_imprime_el_resumen(tmp_path, monkeypatch, capsys):
     salida = capsys.readouterr().out
     assert "Nuevas: 2" in salida
     assert "Sin vector: 2" in salida
-    assert "Errores: 0" in salida
+    assert "Errores: 1" in salida  # Ollama: tres fallos seguidos
     assert "Selladas: 2" in salida
+    assert "cotejo verificar" not in salida
+
+    almacen = abrir(db)
+    almacen._db.execute("DELETE FROM lotes")
+    almacen._db.commit()
+    almacen.cerrar()
+    cli.main(["ronda", "--fuentes", str(fuentes), "--db", db, "--limite", "0"])
+
+    salida = capsys.readouterr().out
+    assert "Selladas: 0" in salida
+    assert "cotejo verificar" in salida
 
 
 def test_rutas_por_omision(tmp_path, monkeypatch, capsys):
@@ -199,7 +216,7 @@ def test_agrupar_temas_y_tema(destino, capsys):
     a, b = agrupables(destino)
 
     cli.main(["agrupar", "--db", destino])
-    assert capsys.readouterr().out == "Agrupadas: 2\n"
+    assert capsys.readouterr().out == "Agrupadas: 2\nSin vector: 0\n"
 
     cli.main(["temas", "--db", destino])
     [linea] = capsys.readouterr().out.splitlines()
@@ -229,6 +246,33 @@ def test_umbral_rehacer_y_min_medios(destino, capsys):
     lineas = capsys.readouterr().out.splitlines()
     assert [x.split()[0] for x in lineas] == [f"#{a}", f"#{b}"]
     assert "1 medio independiente | 1 nota |" in lineas[0]
+
+
+def test_agrupar_calcula_los_vectores_que_faltan(db, monkeypatch, capsys):
+    cli.main(["agrupar", "--db", db])
+    salida = capsys.readouterr().out
+    assert "Agrupadas: 0" in salida and "Sin vector: 3" in salida
+    assert "Ollama" in salida
+
+    monkeypatch.setattr(cli, "embeber", lambda texto: [1.0, 0.0])
+    cli.main(["agrupar", "--db", db])
+    assert capsys.readouterr().out == "Agrupadas: 3\nSin vector: 0\n"
+
+
+def test_rehacer_con_otro_modelo_sin_vectores_avisa_y_no_borra(
+    destino, monkeypatch, capsys
+):
+    a, _ = agrupables(destino)
+    cli.main(["agrupar", "--db", destino])
+    capsys.readouterr()
+    monkeypatch.setenv("COTEJO_MODELO", "otro")
+
+    assert falla(["agrupar", "--rehacer", "--db", destino]) == 1
+    aviso = capsys.readouterr().err
+    assert "No se rehizo nada" in aviso and "otro" in aviso
+
+    cli.main(["temas", "--db", destino])
+    assert f"#{a} " in capsys.readouterr().out
 
 
 def test_tema_que_no_existe(destino, capsys):

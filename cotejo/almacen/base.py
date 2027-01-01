@@ -9,6 +9,10 @@ from typing import Protocol
 from cotejo.modelos import Nota
 
 
+class SinVectores(Exception):
+    """No se rehace la agrupación: ninguna nota tiene vector del modelo actual."""
+
+
 @dataclass
 class Fila:
     """Resultado de una búsqueda."""
@@ -91,6 +95,12 @@ class Almacen(Protocol):
     def vectores_recientes(self, dias: int) -> list[tuple[int, list[float]]]:
         """Vectores del modelo actual de las notas vistas en los últimos `dias` días."""
 
+    def sin_vector(self) -> list[int]:
+        """Notas sin vector del modelo actual, de la más nueva a la más vieja."""
+
+    def texto_de(self, id: int) -> str:
+        """El texto de una nota."""
+
     def marcar_visto(self, id: int, cuando: datetime) -> None:
         """Anota la última visita a la URL de la nota."""
 
@@ -107,7 +117,8 @@ class Almacen(Protocol):
         """Todas las notas, sin vectores, en orden de captura y en una transacción.
 
         Nadie más agrupa hasta salir; si sale con un error no queda nada. Con
-        `rehacer` primero borra lo asignado.
+        `rehacer` primero borra lo asignado; si ninguna nota tiene vector del
+        modelo actual lanza `SinVectores` y no borra nada.
         """
 
     def vectores_de(self, ids: list[int]) -> dict[int, list[float]]:

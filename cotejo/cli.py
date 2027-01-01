@@ -13,9 +13,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
 
-from cotejo.agrupar import UMBRAL_TEMA, Tema, agrupar, tema, temas
+from cotejo.agrupar import UMBRAL_TEMA, Tema, agrupar, completar_vectores, tema, temas
 from cotejo.almacen import abrir
-from cotejo.almacen.base import Almacen, Fila
+from cotejo.almacen.base import Almacen, Fila, SinVectores
 from cotejo.descargar import obscura
 from cotejo.embeddings import embeber
 from cotejo.fuentes import leer_fuentes
@@ -171,7 +171,7 @@ def _cronologia(grupo: Tema) -> str:
 
 
 def _resumen(resumen: Resumen) -> str:
-    return "\n".join((
+    lineas = [
         f"Nuevas: {resumen.nuevas}",
         f"Versiones: {resumen.versiones}",
         f"Copias: {resumen.copias}",
@@ -183,7 +183,11 @@ def _resumen(resumen: Resumen) -> str:
         f"Agrupadas: {resumen.agrupadas}",
         f"Selladas: {resumen.selladas}",
         f"Tiempo: {resumen.segundos:.1f} s",
-    ))
+    ]
+    if resumen.cadena_rota:
+        lineas.append("No se selló nada, los lotes están alterados."
+                      " Mira `cotejo verificar`.")
+    return "\n".join(lineas)
 
 
 def _sellado(almacen: Almacen) -> str:
@@ -314,8 +318,18 @@ def main(argv: list[str] | None = None) -> None:
             )))
             return
         if args.comando == "agrupar":
-            asignadas = agrupar(almacen, args.umbral, rehacer=args.rehacer)
+            faltan = completar_vectores(almacen, embeber)
+            try:
+                asignadas = agrupar(almacen, args.umbral, rehacer=args.rehacer)
+            except SinVectores as error:
+                _fallar("No se rehizo nada, lo agrupado sigue como estaba: ninguna"
+                        f" nota tiene vector del modelo {_legible(str(error))}."
+                        " Revisa Ollama y COTEJO_MODELO.")
             print(f"Agrupadas: {asignadas}")
+            print(f"Sin vector: {faltan}")
+            if faltan:
+                print("Para calcular los que faltan, revisa que Ollama responda y"
+                      " repite `cotejo agrupar`.")
             return
         if args.comando == "temas":
             grupos = temas(almacen, args.min_medios)

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from cotejo.almacen.base import Almacen, Miembro, NotaTema
 from cotejo.deduplicar import coseno
+from cotejo.embeddings import FALLOS_OLLAMA, Embeber
 
 # Calibrado con 30 pares de notas reales de un solo día, etiquetados por un agente
 # de IA: 0.70 separó mejor que 0.65 y 0.75. Aun así mezcla temas; ver el README.
@@ -188,6 +189,29 @@ def _asignar(
     return asignadas
 
 
+def completar_vectores(almacen: Almacen, embeber: Embeber) -> int:
+    """Calcula los vectores que faltan del modelo actual; devuelve cuántos quedan.
+
+    Se detiene tras `FALLOS_OLLAMA` fallos seguidos. Empieza por las notas más
+    nuevas: si algunas fallan siempre, no tapan a las que lleguen después. No
+    busca a qué notas se parecen: eso solo se hace al capturar.
+    """
+    pendientes = almacen.sin_vector()
+    quedan = len(pendientes)
+    fallos = 0
+    for id in pendientes:
+        vector = embeber(almacen.texto_de(id))
+        if vector is not None:
+            almacen.guardar_vector(id, vector)
+            quedan -= 1
+            fallos = 0
+            continue
+        fallos += 1
+        if fallos == FALLOS_OLLAMA:
+            break
+    return quedan
+
+
 def agrupar(
     almacen: Almacen,
     umbral: float = UMBRAL_TEMA,
@@ -199,7 +223,8 @@ def agrupar(
     Cada nota con vector va, en orden de captura, a la historia de centroide más
     cercano (coseno de `umbral` o más) con notas a `dias` días o menos; si no
     hay ninguna, abre una. Versiones, copias y parecidas siguen a su original.
-    Con `rehacer` olvida lo asignado y lo calcula todo de nuevo.
+    Con `rehacer` olvida lo asignado y lo calcula todo de nuevo; si ninguna nota
+    tiene vector del modelo actual lanza `SinVectores` y no toca nada.
     """
     with almacen.agrupando(rehacer) as notas:
         return _asignar(almacen, notas, umbral, timedelta(days=dias))

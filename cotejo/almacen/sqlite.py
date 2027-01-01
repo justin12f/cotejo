@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema
+from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, SinVectores
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -177,6 +177,21 @@ class AlmacenSQLite:
         )
         return [(id, json.loads(vector)) for id, vector in filas]
 
+    def sin_vector(self) -> list[int]:
+        filas = self._db.execute(
+            "SELECT id FROM notas WHERE vector IS NULL OR modelo IS NOT ?"
+            " ORDER BY id DESC",
+            (self._modelo,),
+        )
+        return [id for (id,) in filas]
+
+    def texto_de(self, id: int) -> str:
+        with self._tolerante():
+            (texto,) = self._db.execute(
+                "SELECT texto FROM notas WHERE id = ?", (id,)
+            ).fetchone()
+        return texto
+
     def marcar_visto(self, id: int, cuando: datetime) -> None:
         with self._db:
             self._db.execute(
@@ -227,6 +242,12 @@ class AlmacenSQLite:
             # El bloqueo de escritura, antes de leer qué falta.
             self._db.execute("BEGIN IMMEDIATE")
             if rehacer:
+                if not self._db.execute(
+                    "SELECT EXISTS (SELECT 1 FROM notas"
+                    " WHERE vector IS NOT NULL AND modelo = ?)",
+                    (self._modelo,),
+                ).fetchone()[0]:
+                    raise SinVectores(self._modelo)
                 self._db.execute("DELETE FROM temas")
             filas = self._db.execute(
                 "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"

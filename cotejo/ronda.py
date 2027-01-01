@@ -6,17 +6,16 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from cotejo.agrupar import UMBRAL_TEMA, agrupar
+from cotejo.agrupar import UMBRAL_TEMA, agrupar, completar_vectores
 from cotejo.almacen.base import Almacen
 from cotejo.deduplicar import clasificar
 from cotejo.descargar import Descargador, ErrorDescarga
 from cotejo.descubrir import descubrir
-from cotejo.embeddings import Embeber, recordar
+from cotejo.embeddings import FALLOS_OLLAMA, Embeber, recordar
 from cotejo.limpiar import limpiar
 from cotejo.modelos import Fuente
-from cotejo.sello import sellar
+from cotejo.sello import CadenaRota, sellar
 
-FALLOS_OLLAMA = 3
 RECHAZOS_403 = 3
 
 
@@ -31,9 +30,10 @@ class Resumen:
     sin_cambios: int = 0
     descartadas: int = 0  # sin texto suficiente
     errores: int = 0
-    sin_vector: int = 0
+    sin_vector: int = 0  # en todo el archivo, al terminar
     agrupadas: int = 0  # puestas en una historia
     selladas: int = 0  # metidas en un lote
+    cadena_rota: bool = False  # lotes alterados: no se selló nada
     segundos: float = 0.0
 
 
@@ -55,8 +55,8 @@ def ronda(
 
     Baja las URLs del RSS que no estén archivadas (como mucho `limite` notas
     nuevas por fuente) y vuelve a visitar las que toque revisar. Las pausas entre
-    peticiones las pone `cortesia`. Al terminar agrupa por tema con `umbral`
-    y sella lo nuevo.
+    peticiones las pone `cortesia`. Al terminar calcula los vectores que
+    falten en el archivo, agrupa por tema con `umbral` y sella lo nuevo.
     """
     inicio = time.monotonic()
     resumen = Resumen()
@@ -188,6 +188,10 @@ def ronda(
                 guardadas += intentar(url, fuente, descargar)
 
     try:
+        resumen.sin_vector = completar_vectores(almacen, vectorizar)
+    except Exception as error:
+        anotar_error("Vectores", repr(error))
+    try:
         resumen.agrupadas = agrupar(almacen, umbral)
     except Exception as error:  # lo capturado ya está guardado
         anotar_error("Agrupación", repr(error))
@@ -197,6 +201,7 @@ def ronda(
         if sellado.ilegibles:
             anotar_error("Sello", f"notas que no se pueden leer: {sellado.ilegibles}")
     except Exception as error:
+        resumen.cadena_rota = isinstance(error, CadenaRota)
         anotar_error("Sello", repr(error))
 
     resumen.segundos = time.monotonic() - inicio

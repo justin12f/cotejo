@@ -12,6 +12,8 @@ MODELO = "bge-m3"
 MAXIMO_CARACTERES = 8000
 # La primera llamada carga el modelo y en CPU puede tardar.
 ESPERA_SEGUNDOS = 120
+# Fallos seguidos tras los que se deja de insistir.
+FALLOS_OLLAMA = 3
 
 Embeber = Callable[[str], list[float] | None]
 

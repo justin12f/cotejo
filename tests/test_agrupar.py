@@ -5,8 +5,9 @@ from threading import Barrier
 
 import pytest
 
-from cotejo.agrupar import UMBRAL_TEMA, agrupar, tema, temas
+from cotejo.agrupar import UMBRAL_TEMA, agrupar, completar_vectores, tema, temas
 from cotejo.almacen import abrir
+from cotejo.almacen.base import SinVectores
 from cotejo.modelos import Nota
 
 AHORA = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -195,6 +196,64 @@ def test_rehacer(almacen):
 
     assert agrupar(almacen, 0.99, rehacer=True) == 2
     assert historias(almacen) == {a: {a}, b: {b}}
+
+
+def test_rehacer_sin_vectores_del_modelo_no_borra_nada(destino):
+    almacen = abrir(destino, modelo="bge-m3")
+    a = guardar(almacen, "a", angulo(0))
+    b = guardar(almacen, "b", angulo(20))
+    agrupar(almacen, 0.70)
+    antes = temas(almacen, min_medios=1)
+    almacen.cerrar()
+
+    otro = abrir(destino, modelo="otro")
+    with pytest.raises(SinVectores):
+        agrupar(otro, 0.70, rehacer=True)
+    assert temas(otro, min_medios=1) == antes
+
+    # Con uno basta para rehacer; el almacén sigue sirviendo tras el error.
+    otro.guardar_vector(b, angulo(0))
+    assert agrupar(otro, 0.70, rehacer=True) == 1
+    assert historias(otro) == {b: {b}}
+    assert tema(otro, a) is None
+    otro.cerrar()
+
+
+def test_completar_calcula_solo_los_vectores_que_faltan(almacen):
+    a = guardar(almacen, "a", angulo(0))
+    b = guardar(almacen, "b")
+    c = guardar(almacen, "c")
+    textos = []
+
+    def embeber(texto):
+        textos.append(texto)
+        return angulo(10)
+
+    assert completar_vectores(almacen, embeber) == 0
+    assert textos == ["Texto c", "Texto b"]  # las más nuevas, primero
+    assert agrupar(almacen, 0.70) == 3
+    assert historias(almacen) == {a: {a, b, c}}
+
+
+def test_completar_recalcula_los_de_otro_modelo(destino):
+    ajeno = abrir(destino, modelo="otro")
+    a = guardar(ajeno, "a", angulo(0))
+    ajeno.cerrar()
+    almacen = abrir(destino, modelo="bge-m3")
+
+    assert almacen.sin_vector() == [a]
+    assert completar_vectores(almacen, lambda texto: angulo(0)) == 0
+    assert almacen.sin_vector() == []
+    almacen.cerrar()
+
+
+def test_completar_se_detiene_tras_tres_fallos_seguidos(almacen):
+    ids = [guardar(almacen, f"n{i}") for i in range(7)]
+    respuestas = [None, None, angulo(0), None, None, None]
+
+    assert completar_vectores(almacen, lambda texto: respuestas.pop(0)) == 6
+    assert respuestas == []
+    assert almacen.sin_vector() == [i for i in reversed(ids) if i != ids[4]]
 
 
 def test_queda_la_fecha_de_asignacion(almacen):

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg
 
-from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema
+from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, SinVectores
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -200,6 +200,20 @@ class AlmacenPostgres:
         )
         return filas.fetchall()
 
+    def sin_vector(self) -> list[int]:
+        filas = self._db.execute(
+            "SELECT id FROM notas WHERE vector IS NULL"
+            " OR modelo IS DISTINCT FROM %s ORDER BY id DESC",
+            (self._modelo,),
+        )
+        return [id for (id,) in filas]
+
+    def texto_de(self, id: int) -> str:
+        (texto,) = self._db.execute(
+            "SELECT texto FROM notas WHERE id = %s", (id,)
+        ).fetchone()
+        return texto
+
     def marcar_visto(self, id: int, cuando: datetime) -> None:
         self._db.execute(
             "UPDATE visitas SET ultima = %s"
@@ -249,6 +263,12 @@ class AlmacenPostgres:
             # Antes de leer qué falta: dos procesos no agrupan a la vez.
             self._bloquear("cotejo:agrupar")
             if rehacer:
+                if not self._db.execute(
+                    "SELECT EXISTS (SELECT 1 FROM notas"
+                    " WHERE vector IS NOT NULL AND modelo = %s)",
+                    (self._modelo,),
+                ).fetchone()[0]:
+                    raise SinVectores(self._modelo)
                 self._db.execute("DELETE FROM temas")
             filas = self._db.execute(
                 "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"
