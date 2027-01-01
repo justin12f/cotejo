@@ -26,6 +26,9 @@ class Almacen(Protocol):
     def versiones(self, url: str) -> list[Nota]:
         """Versiones de una URL, de la más antigua a la más nueva."""
 
+    def id_ultima(self, url: str) -> int | None:
+        """Id de la versión más nueva de una URL."""
+
     def por_hash(self, h: str) -> int | None:
         """Id de la primera nota vista con ese hash."""
 

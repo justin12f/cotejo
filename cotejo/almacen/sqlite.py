@@ -102,6 +102,12 @@ class AlmacenSQLite:
             for url, fuente, titulo, texto, autor, declarada, visto, h in filas
         ]
 
+    def id_ultima(self, url: str) -> int | None:
+        fila = self._db.execute(
+            "SELECT id FROM notas WHERE url = ? ORDER BY id DESC LIMIT 1", (url,)
+        ).fetchone()
+        return fila and fila[0]
+
     def por_hash(self, h: str) -> int | None:
         fila = self._db.execute(
             "SELECT id FROM notas WHERE hash = ? ORDER BY visto_en, id LIMIT 1", (h,)

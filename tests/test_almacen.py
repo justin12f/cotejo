@@ -181,3 +181,13 @@ def test_sqlite_en_archivo_persiste_notas_y_errores(tmp_path):
     with closing(sqlite3.connect(ruta)) as db:
         errores = db.execute("SELECT fuente, mensaje FROM errores").fetchall()
     assert errores == [("Medio de prueba", "no respondió")]
+
+
+def test_id_ultima_es_el_de_la_version_mas_nueva(almacen):
+    assert almacen.id_ultima("https://ejemplo.mx/a") is None
+
+    almacen.guardar(nota())
+    ultima = almacen.guardar(nota(hash="h2"))
+    almacen.guardar(nota(url="https://ejemplo.mx/b"))
+
+    assert almacen.id_ultima("https://ejemplo.mx/a") == ultima
