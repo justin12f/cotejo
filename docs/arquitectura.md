@@ -1,0 +1,86 @@
+# Arquitectura
+
+Cotejo es un programa de línea de comandos en Python que corre en una máquina.
+No hay servidor propio ni programador: cada orden abre la base, trabaja y sale.
+
+```mermaid
+flowchart TD
+    F["fuentes.toml"] --> D["descubrir: enlaces del RSS"]
+    D --> O["descargar: página con Obscura"]
+    C["cortesia: robots.txt, pausas, identificación"] -.-> D
+    C -.-> O
+    O --> L["limpiar: texto, título, autor, fecha"]
+    L --> U["deduplicar: igual, versión, copia, parecida o nueva"]
+    E["embeber: Ollama local, bge-m3"] -.-> U
+    U --> B[("Almacén: SQLite o Postgres")]
+    B --> A["agrupar: historias"]
+    A --> B
+    B --> S["sello: lotes con árbol de Merkle"]
+    S --> B
+    S --> H["hash del lote: se publica fuera, a mano"]
+    S --> P["prueba en JSON: se comprueba sin la base"]
+```
+
+## Una ronda
+
+`cotejo ronda` (en `ronda.py`) hace esto:
+
+1. Anota qué URL toca volver a visitar: las vistas por primera vez hace menos de
+   48 horas y sin visita desde hace 6 horas o más.
+2. Por cada medio, en orden: lee su RSS, hace esas revisitas y baja los enlaces
+   que aún no están archivados (hasta `--limite` notas nuevas).
+3. Limpia cada página, la clasifica, calcula su vector y la guarda.
+4. Calcula los vectores que falten en todo el archivo.
+5. Agrupa en historias.
+6. Sella lo nuevo.
+
+Un error en una nota o en un medio se anota en la tabla `errores` y la ronda
+sigue. Un 429, o tres 403 seguidos, cierran ese sitio durante la ronda.
+
+## Módulos (`cotejo/`)
+
+| Módulo | Qué hace |
+|---|---|
+| `cli.py` | Órdenes y salida por pantalla |
+| `ronda.py` | Orquesta una ronda |
+| `fuentes.py` | Lee `fuentes.toml` |
+| `descubrir.py` | Enlaces del RSS; quita rastreo (`utm_*`, `fbclid`, `gclid`) y fragmento |
+| `cortesia.py` | `robots.txt` (RFC 9309), pausas y agente `cotejo/0.1` |
+| `descargar.py` | Comprueba la URL y pide la página con `obscura mcp` |
+| `limpiar.py` | Extrae con trafilatura y htmldate; calcula el hash del texto |
+| `deduplicar.py` | Compara con lo archivado |
+| `embeddings.py` | Vectores con Ollama en `127.0.0.1`, sin proxies |
+| `agrupar.py` | Historias por coseno con el centroide |
+| `sello.py` | Lotes, verificación y pruebas |
+| `modelos.py` | `Fuente` y `Nota` |
+| `almacen/` | Interfaz (`base.py`) y sus dos versiones: `sqlite.py`, `postgres.py` |
+
+## Datos
+
+| Tabla | Contiene | ¿Sellada? |
+|---|---|---|
+| `notas` | Una fila por versión: URL, medio, título, texto, autor, fechas, hash, vector | URL, medio, título, texto (su SHA-256), fecha declarada y cuándo se vio |
+| `visitas` | Primera y última visita de cada URL | No |
+| `enlaces` | Qué nota es copia o parecida de otra | No |
+| `temas` | En qué historia está cada nota | No |
+| `errores` | Fallos de captura; el mensaje puede incluir URL | No |
+| `lotes` | Hash anterior, raíz, número de notas y fecha de sellado | Es la cadena |
+| `hojas` | Id y hash de cada nota sellada y su lugar | Es la cadena |
+
+Con Postgres, `notas` guarda además el título y el texto en minúsculas
+(`titulo_plegado`, `texto_plegado`) para buscar, y el vector usa pgvector.
+
+## El sello
+
+Cada hoja es `SHA-256(0x00 || JSON canónico de los datos sellados)`; cada nodo,
+`SHA-256(0x01 || izquierda || derecha)`, como en RFC 6962. El hash de un lote
+cubre su número, el hash del lote anterior, la raíz, cuántas notas tiene y cuándo
+se selló. Una prueba (`cotejo-prueba-1`) lleva los datos de la nota, su posición,
+el camino hasta la raíz y el lote.
+
+## Dependencias externas
+
+- **Obscura**: navegador sin ventana, como programa aparte. Necesario para capturar.
+- **Ollama** con `bge-m3`: opcional. Sin él no hay «parecidas» ni historias
+  nuevas, salvo para las notas que siguen a su original.
+- **Postgres** con pgvector: opcional.

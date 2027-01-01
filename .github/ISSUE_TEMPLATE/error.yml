@@ -1,0 +1,31 @@
+name: Fallo del programa
+description: Algo de Cotejo no funciona como dice la documentación
+title: "fallo: "
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Los issues son públicos. No pegues contraseñas, conexiones a la base, datos
+        personales ni textos de notas. Si es un fallo de seguridad, no sigas: lee
+        SECURITY.md.
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Qué hiciste
+      description: Órdenes exactas, en orden.
+    validations:
+      required: true
+  - type: textarea
+    id: resultado
+    attributes:
+      label: Qué pasó y qué esperabas
+      description: Incluye la salida o la traza, revisada.
+    validations:
+      required: true
+  - type: input
+    id: entorno
+    attributes:
+      label: Entorno
+      description: Commit de Cotejo, sistema, Python, SQLite o Postgres, Obscura y Ollama.
+    validations:
+      required: true
