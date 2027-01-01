@@ -1,3 +1,5 @@
+import json
+import subprocess
 from datetime import datetime, timedelta, timezone
 from email.message import Message
 from io import BytesIO
@@ -6,7 +8,7 @@ from urllib.error import HTTPError
 import pytest
 
 from cotejo import descubrir
-from cotejo.descargar import ErrorDescarga
+from cotejo.descargar import ErrorDescarga, obscura
 from cotejo.modelos import Fuente
 from cotejo.ronda import ronda
 
@@ -353,3 +355,31 @@ def test_una_revisita_de_un_sitio_cerrado_no_cuenta_como_visita(almacen, web):
     correr(almacen, web, fuentes=[UNA], horas=7)
 
     assert set(almacen.por_revisar(INICIO + timedelta(hours=7))) == {A, B}
+
+
+@pytest.mark.parametrize("bloqueo", ["429", "portada"])
+def test_ni_un_bloqueo_ni_la_portada_se_archivan_como_version(
+    almacen, web, red, monkeypatch, bloqueo
+):
+    """Lo que vio la revisión final, con el descargador de verdad."""
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+
+    visto = {"429": ("[429] GET " + A), "portada": "[200] GET https://una.mx/"}
+    textos = [visto[bloqueo], pagina("otra cosa"), visto[bloqueo] + " (9B)"]
+    salida = "\n".join(
+        json.dumps({"id": i, "result": {"content": [{"type": "text", "text": t}]}})
+        for i, t in enumerate(textos, 1)
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda comando, **_: subprocess.CompletedProcess(comando, 0, salida, ""),
+    )
+    web.descargar = obscura
+
+    resumen = correr(almacen, web, fuentes=[UNA], horas=7)
+
+    assert resumen.versiones == 0
+    assert len(almacen.versiones(A)) == 1
+    assert any(A in mensaje for _, mensaje in errores(almacen))
