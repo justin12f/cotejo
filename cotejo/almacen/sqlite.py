@@ -19,9 +19,9 @@ CREATE TABLE IF NOT EXISTS notas (
     fecha_declarada TEXT,
     visto_en TEXT NOT NULL,
     hash TEXT NOT NULL,
-    vector TEXT,
-    UNIQUE (url, hash)
+    vector TEXT
 );
+CREATE INDEX IF NOT EXISTS notas_url ON notas (url);
 CREATE INDEX IF NOT EXISTS notas_hash ON notas (hash);
 CREATE INDEX IF NOT EXISTS notas_visto_en ON notas (visto_en);
 CREATE TABLE IF NOT EXISTS visitas (
@@ -58,14 +58,17 @@ class AlmacenSQLite:
         self._db.executescript(ESQUEMA)
 
     def guardar(self, nota: Nota) -> int:
-        existente = self._db.execute(
-            "SELECT id FROM notas WHERE url = ? AND hash = ?", (nota.url, nota.hash)
-        ).fetchone()
-        if existente:
-            return existente[0]
         visto = _utc(nota.visto_en)
         declarada = nota.fecha_declarada and nota.fecha_declarada.isoformat()
         with self._db:
+            # Toma el bloqueo de escritura antes de leer la última versión.
+            self._db.execute("BEGIN IMMEDIATE")
+            ultima = self._db.execute(
+                "SELECT id, hash FROM notas WHERE url = ? ORDER BY id DESC LIMIT 1",
+                (nota.url,),
+            ).fetchone()
+            if ultima and ultima[1] == nota.hash:
+                return ultima[0]
             cursor = self._db.execute(
                 "INSERT INTO notas (url, fuente, titulo, texto, autor,"
                 " fecha_declarada, visto_en, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

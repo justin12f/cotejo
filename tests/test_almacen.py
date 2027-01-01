@@ -40,6 +40,18 @@ def test_texto_cambiado_crea_version_y_conserva_la_anterior(almacen):
     assert almacen.versiones(vieja.url) == [vieja, nueva]
 
 
+def test_volver_al_texto_anterior_crea_otra_version(almacen):
+    a = nota()
+    b = nota(texto="Texto corregido", hash="h2", visto_en=AHORA + timedelta(hours=1))
+    a2 = nota(visto_en=AHORA + timedelta(hours=2))
+
+    ids = [almacen.guardar(n) for n in (a, b, a2)]
+
+    assert len(set(ids)) == 3
+    assert almacen.guardar(nota(visto_en=AHORA + timedelta(hours=3))) == ids[2]
+    assert almacen.versiones(a.url) == [a, b, a2]
+
+
 def test_versiones_conserva_todos_los_campos_y_la_zona(almacen):
     original = nota(
         autor="Redacción",

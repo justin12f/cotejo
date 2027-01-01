@@ -21,7 +21,7 @@ class Fila:
 
 class Almacen(Protocol):
     def guardar(self, nota: Nota) -> int:
-        """Guarda la nota; si la URL ya tiene ese hash, devuelve su id."""
+        """Guarda la nota; si su hash es el de la última versión, devuelve ese id."""
 
     def versiones(self, url: str) -> list[Nota]:
         """Versiones de una URL, de la más antigua a la más nueva."""
