@@ -13,6 +13,31 @@ class SinVectores(Exception):
     """No se rehace la agrupación: ninguna nota tiene vector del modelo actual."""
 
 
+class SinBase(Exception):
+    """Todavía no hay base: nadie ha guardado nada."""
+
+
+class BaseAntigua(Exception):
+    """A la base le faltan tablas; cualquier comando de `cotejo` las crea."""
+
+
+# Las que usa la web.
+TABLAS = ("notas", "enlaces", "temas", "lotes", "hojas")
+# Una consulta de la web no puede durar más.
+SEGUNDOS_LECTURA = 10
+# Del texto de una nota, `pagina` solo lee el principio.
+INICIO = 301
+
+
+def revisar_tablas(hay: set[str]) -> None:
+    """Lanza `SinBase` o `BaseAntigua` si no se puede leer con lo que hay."""
+    if "notas" not in hay:
+        raise SinBase
+    faltan = set(TABLAS) - hay
+    if faltan:
+        raise BaseAntigua(", ".join(sorted(faltan)))
+
+
 @dataclass
 class Fila:
     """Resultado de una búsqueda."""
@@ -27,6 +52,26 @@ class Fila:
     version: int  # 1 es la primera que se guardó de esa URL
     versiones: int  # cuántas hay de esa URL
     primera_id: int  # id de la versión 1
+
+
+@dataclass
+class Resultado(Fila):
+    """Nota de una lista, sin el texto entero."""
+
+    inicio: str  # los primeros caracteres del texto
+    largo: int  # caracteres de todo el texto
+    en_titulo: bool  # lo buscado está en el título
+
+
+@dataclass
+class Medio:
+    """Lo que hay guardado de un medio."""
+
+    nombre: str
+    notas: int  # direcciones distintas
+    versiones: int
+    primera: datetime  # cuándo se vio la primera
+    ultima: datetime
 
 
 @dataclass
@@ -164,6 +209,44 @@ class Almacen(Protocol):
 
     def hoja_de(self, id: int) -> Hoja | None:
         """La hoja de una nota, aunque la nota ya no esté."""
+
+    # --- Para la web
+
+    def pagina(
+        self, texto: str = "", *, fuente: str | None = None, antiguas: bool = False,
+        limite: int = 20, desde: int = 0,
+    ) -> tuple[list[Resultado], int]:
+        """Un tramo de lo que daría `buscar`, y cuántas son en total.
+
+        Van primero las más nuevas, salvo con `antiguas`. Sin texto las da todas.
+        Si el tramo está vacío, el total es 0.
+        """
+
+    def fila(self, id: int) -> Fila | None:
+        """Una nota como sale en las búsquedas."""
+
+    def derivadas(self, id: int, limite: int) -> list[Fila]:
+        """Copias y parecidas enlazadas a una nota, por `visto_en`."""
+
+    def versiones_de(self, id: int) -> list[tuple[int, Nota | None]]:
+        """Versiones de la URL de una nota, por id; None si no se puede leer."""
+
+    def medios(self) -> list[Medio]:
+        """Resumen de cada medio, sin orden."""
+
+    def historias_recientes(
+        self, min_fuentes: int, antes: tuple[int, datetime] | None, limite: int
+    ) -> list[tuple[int, datetime]]:
+        """Historias y cuándo se vio su última nota, de la más reciente atrás.
+
+        Con `antes` sigue después de esa. Cuenta medios, no si son independientes.
+        """
+
+    def miembros_de(self, historias: list[int]) -> list[Miembro]:
+        """Notas de esas historias, por `visto_en`."""
+
+    def historia_de(self, id: int) -> int | None:
+        """La historia de una nota; None si no tiene."""
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         """Guarda un error de captura."""

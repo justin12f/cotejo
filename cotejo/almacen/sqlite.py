@@ -2,12 +2,16 @@
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, SinVectores
+from cotejo.almacen.base import (
+    INICIO, SEGUNDOS_LECTURA, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
+    Resultado, SinBase, SinVectores, revisar_tablas,
+)
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -71,6 +75,14 @@ CREATE TABLE IF NOT EXISTS hojas (
 );
 """
 COLUMNAS = "url, fuente, titulo, texto, autor, fecha_declarada, visto_en, hash"
+# De una `notas n` y su enlace `e`, los datos de una Fila.
+FILA = (
+    "n.id, n.url, n.fuente, n.titulo, n.visto_en, e.original_id, e.tipo,"
+    " (SELECT count(*) FROM notas v WHERE v.url = n.url AND v.id <= n.id),"
+    " (SELECT count(*) FROM notas v WHERE v.url = n.url),"
+    " (SELECT min(v.id) FROM notas v WHERE v.url = n.url)"
+)
+CON_ENLACE = "LEFT JOIN enlaces e ON e.id = n.id"
 SELLADA = "EXISTS (SELECT 1 FROM hojas WHERE hojas.id = notas.id)"
 
 
@@ -94,15 +106,45 @@ def _nota(fila: tuple) -> Nota:
     )
 
 
+def _nota_legible(fila: tuple) -> Nota | None:
+    try:
+        return _nota(fila)
+    except (TypeError, ValueError):  # una fecha que no lo es
+        return None
+
+
 class AlmacenSQLite:
-    def __init__(self, ruta: str | Path, modelo: str | None = None):
+    def __init__(
+        self, ruta: str | Path, modelo: str | None = None, solo_lectura: bool = False
+    ):
         self._modelo = modelo or modelo_actual()
+        if solo_lectura:
+            self._abrir_lectura(Path(ruta))
+            return
         # Agrupar retiene el bloqueo de escritura más que los 5 s por omisión.
         self._db = sqlite3.connect(ruta, timeout=60)
         # lower() y LIKE de SQLite solo pliegan ASCII (no "Ú").
         self._db.create_function("plegar", 1, str.casefold, deterministic=True)
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(ESQUEMA)
+
+    def _abrir_lectura(self, ruta: Path) -> None:
+        if not ruta.exists():
+            raise SinBase
+        self._db = sqlite3.connect(
+            f"{ruta.absolute().as_uri()}?mode=ro", uri=True, timeout=5
+        )
+        try:
+            limite = time.monotonic() + SEGUNDOS_LECTURA
+            self._db.set_progress_handler(lambda: time.monotonic() > limite, 10_000)
+            self._db.create_function("plegar", 1, str.casefold, deterministic=True)
+            revisar_tablas({
+                nombre for (nombre,) in self._db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'")
+            })
+        except BaseException:
+            self._db.close()
+            raise
 
     def guardar(self, nota: Nota) -> int:
         visto = _utc(nota.visto_en)
@@ -336,11 +378,7 @@ class AlmacenSQLite:
             " ORDER BY id"
         )
         for id, *fila in filas:
-            try:
-                nota = _nota(fila)
-            except (TypeError, ValueError):  # una fecha que no lo es
-                nota = None
-            yield id, nota
+            yield id, _nota_legible(fila)
 
     def cuantas_sin_sellar(self) -> int:
         (cuantas,) = self._db.execute(
@@ -381,6 +419,110 @@ class AlmacenSQLite:
             "SELECT id, lote, posicion, hoja FROM hojas WHERE id = ?", (id,)
         ).fetchone()
         return fila and Hoja(*fila)
+
+    def pagina(
+        self, texto: str = "", *, fuente: str | None = None, antiguas: bool = False,
+        limite: int = 20, desde: int = 0,
+    ) -> tuple[list[Resultado], int]:
+        buscado = texto.casefold()
+        en_titulo, en_texto = "instr(plegar(titulo), ?) > 0", "instr(plegar(texto), ?) > 0"
+        filtros, valores = [], [buscado]
+        if buscado:
+            filtros.append(f"({en_titulo} OR {en_texto})")
+            valores += [buscado, buscado]
+        if fuente is not None:
+            filtros.append("fuente = ?")
+            valores.append(fuente)
+        donde = "WHERE " + " AND ".join(filtros) if filtros else ""
+        orden = "ASC" if antiguas else "DESC"
+        filas = self._db.execute(
+            f"WITH coincidentes AS (SELECT id, visto_en, {en_titulo} AS en_titulo"
+            f" FROM notas {donde}),"
+            " tramo AS (SELECT * FROM coincidentes"
+            f" ORDER BY visto_en {orden}, id {orden} LIMIT ? OFFSET ?)"
+            f" SELECT {FILA}, substr(n.texto, 1, {INICIO}), length(n.texto),"
+            " t.en_titulo, (SELECT count(*) FROM coincidentes)"
+            f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
+            f" ORDER BY n.visto_en {orden}, n.id {orden}",
+            (*valores, limite, desde),
+        ).fetchall()
+        total = filas[0][-1] if filas else 0
+        return [
+            Resultado(id, url, medio, titulo, datetime.fromisoformat(visto), *resto,
+                      bool(buscado and hallado))
+            for id, url, medio, titulo, visto, *resto, hallado, _ in filas
+        ], total
+
+    def _filas_de(self, resto: str, valores: tuple) -> list[Fila]:
+        filas = self._db.execute(
+            f"SELECT {FILA} FROM notas n {CON_ENLACE} {resto}", valores
+        )
+        return [
+            Fila(id, url, fuente, titulo, datetime.fromisoformat(visto), *otros)
+            for id, url, fuente, titulo, visto, *otros in filas
+        ]
+
+    def fila(self, id: int) -> Fila | None:
+        return next(iter(self._filas_de("WHERE n.id = ?", (id,))), None)
+
+    def derivadas(self, id: int, limite: int) -> list[Fila]:
+        return self._filas_de(
+            "WHERE e.original_id = ? ORDER BY n.visto_en, n.id LIMIT ?", (id, limite)
+        )
+
+    def versiones_de(self, id: int) -> list[tuple[int, Nota | None]]:
+        filas = self._db.execute(
+            f"SELECT id, {COLUMNAS} FROM notas"
+            " WHERE url = (SELECT url FROM notas WHERE id = ?) ORDER BY id",
+            (id,),
+        )
+        return [(id, _nota_legible(fila)) for id, *fila in filas]
+
+    def medios(self) -> list[Medio]:
+        filas = self._db.execute(
+            "SELECT fuente, count(DISTINCT url), count(*), min(visto_en), max(visto_en)"
+            " FROM notas GROUP BY fuente"
+        )
+        return [
+            Medio(nombre, notas, versiones, datetime.fromisoformat(primera),
+                  datetime.fromisoformat(ultima))
+            for nombre, notas, versiones, primera, ultima in filas
+        ]
+
+    def historias_recientes(
+        self, min_fuentes: int, antes: tuple[int, datetime] | None, limite: int
+    ) -> list[tuple[int, datetime]]:
+        corte, valores = "", [min_fuentes]
+        if antes is not None:
+            corte = "AND (max(n.visto_en), t.historia) < (?, ?)"
+            valores += [_utc(antes[1]), antes[0]]
+        filas = self._db.execute(
+            "SELECT t.historia, max(n.visto_en) FROM temas t JOIN notas n ON n.id = t.id"
+            f" GROUP BY t.historia HAVING count(DISTINCT n.fuente) >= ? {corte}"
+            " ORDER BY max(n.visto_en) DESC, t.historia DESC LIMIT ?",
+            (*valores, limite),
+        )
+        return [(id, datetime.fromisoformat(ultima)) for id, ultima in filas]
+
+    def miembros_de(self, historias: list[int]) -> list[Miembro]:
+        filas = self._db.execute(
+            f"SELECT {FILA}, t.historia, t.puntaje, t.asignada_en"
+            f" FROM temas t JOIN notas n ON n.id = t.id {CON_ENLACE}"
+            " WHERE t.historia IN (SELECT value FROM json_each(?))"
+            " ORDER BY n.visto_en, n.id",
+            (json.dumps(historias),),
+        )
+        return [
+            Miembro(id, url, fuente, titulo, datetime.fromisoformat(visto), *resto,
+                    datetime.fromisoformat(asignada))
+            for id, url, fuente, titulo, visto, *resto, asignada in filas
+        ]
+
+    def historia_de(self, id: int) -> int | None:
+        fila = self._db.execute(
+            "SELECT historia FROM temas WHERE id = ?", (id,)
+        ).fetchone()
+        return fila and fila[0]
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         with self._db:
