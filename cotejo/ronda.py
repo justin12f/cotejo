@@ -1,4 +1,4 @@
-"""Una ronda: descubrir, descargar, limpiar, deduplicar, guardar y agrupar."""
+"""Una ronda: descubrir, descargar, limpiar, deduplicar, guardar, agrupar y sellar."""
 
 import time
 from collections.abc import Callable
@@ -14,6 +14,7 @@ from cotejo.descubrir import descubrir
 from cotejo.embeddings import Embeber, recordar
 from cotejo.limpiar import limpiar
 from cotejo.modelos import Fuente
+from cotejo.sello import sellar
 
 FALLOS_OLLAMA = 3
 RECHAZOS_403 = 3
@@ -32,6 +33,7 @@ class Resumen:
     errores: int = 0
     sin_vector: int = 0
     agrupadas: int = 0  # puestas en una historia
+    selladas: int = 0  # metidas en un lote
     segundos: float = 0.0
 
 
@@ -53,7 +55,8 @@ def ronda(
 
     Baja las URLs del RSS que no estén archivadas (como mucho `limite` notas
     nuevas por fuente) y vuelve a visitar las que toque revisar. Las pausas entre
-    peticiones las pone `cortesia`. Al terminar agrupa por tema con `umbral`.
+    peticiones las pone `cortesia`. Al terminar agrupa por tema con `umbral`
+    y sella lo nuevo.
     """
     inicio = time.monotonic()
     resumen = Resumen()
@@ -188,6 +191,11 @@ def ronda(
         resumen.agrupadas = agrupar(almacen, umbral)
     except Exception as error:  # lo capturado ya está guardado
         anotar_error("Agrupación", repr(error))
+    try:
+        lote = sellar(almacen)
+        resumen.selladas = lote.hojas if lote else 0
+    except Exception as error:
+        anotar_error("Sello", repr(error))
 
     resumen.segundos = time.monotonic() - inicio
     return resumen

@@ -12,6 +12,7 @@ from cotejo.agrupar import temas
 from cotejo.descargar import ErrorDescarga, obscura
 from cotejo.modelos import Fuente
 from cotejo.ronda import ronda
+from cotejo.sello import verificar
 
 # vectores_recientes mide desde el reloj real.
 INICIO = datetime.now(timezone.utc)
@@ -450,3 +451,24 @@ def test_una_ronda_solapada_no_enlaza_la_nota_consigo_misma(almacen, web):
     correr(almacen, web, fuentes=[UNA], embeber=embeber)
 
     assert enlaces(almacen) == []
+
+
+def test_la_ronda_sella_al_terminar(almacen, web):
+    web.publicar(UNA, A, B)
+
+    assert correr(almacen, web, fuentes=[UNA]).selladas == 2
+    assert correr(almacen, web, fuentes=[UNA]).selladas == 0
+    assert verificar(almacen).integro
+
+
+def test_un_fallo_al_sellar_no_pierde_la_ronda(almacen, web, monkeypatch):
+    web.publicar(UNA, A)
+
+    def fallar(*args):
+        raise RuntimeError("fallo")
+
+    monkeypatch.setattr("cotejo.ronda.sellar", fallar)
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.nuevas, resumen.selladas, resumen.errores) == (1, 0, 1)
+    assert errores(almacen)[0][0] == "Sello"

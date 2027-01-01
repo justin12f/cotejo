@@ -1,6 +1,6 @@
-from datetime import datetime, timedelta, timezone
-
+import json
 import sys
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -159,6 +159,7 @@ def test_ronda_imprime_el_resumen(tmp_path, monkeypatch, capsys):
     assert "Nuevas: 2" in salida
     assert "Sin vector: 2" in salida
     assert "Errores: 0" in salida
+    assert "Selladas: 2" in salida
 
 
 def test_rutas_por_omision(tmp_path, monkeypatch, capsys):
@@ -249,4 +250,97 @@ def test_argumentos_invalidos_de_temas(argumentos, tmp_path, monkeypatch, capsys
 
     assert salida.value.code == 2
     assert capsys.readouterr().err
+    assert not (tmp_path / "cotejo.db").exists()
+
+
+def test_sellar_verificar_prueba_y_comprobar(db, tmp_path, monkeypatch, capsys):
+    cli.main(["sellar", "--db", db])
+    salida = capsys.readouterr().out
+    assert "Selladas: 3" in salida
+    hash = salida.split()[-1]
+    assert len(hash) == 64
+
+    cli.main(["sellar", "--db", db])  # sin nada nuevo repite el hash del último
+    salida = capsys.readouterr().out
+    assert "Selladas: 0" in salida and hash in salida
+
+    cli.main(["verificar", "--db", db])
+    salida = capsys.readouterr().out
+    assert "Sin cambios" in salida and hash in salida
+
+    cli.main(["prueba", "2", "--db", db])
+    salida = capsys.readouterr().out
+    assert "\x1b" not in salida
+    assert "No demuestra las fechas" in salida
+    archivo = tmp_path / "prueba.json"
+    archivo.write_text(salida, encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "abrir", None)  # no necesita base
+    cli.main(["comprobar", str(archivo)])
+    salida = capsys.readouterr().out
+    assert "Prueba válida" in salida and hash in salida
+    assert "https://ejemplo.mx/c" in salida and "No demuestra las fechas" in salida
+    assert "\x1b" not in salida
+
+    datos = json.loads(archivo.read_text(encoding="utf-8"))
+    datos["nota"]["titulo"] = "Otro"
+    archivo.write_text(json.dumps(datos))
+    with pytest.raises(SystemExit) as fin:
+        cli.main(["comprobar", str(archivo)])
+    captura = capsys.readouterr()
+    assert fin.value.code == 1
+    assert "no es válida" in captura.err and captura.out == ""
+
+
+def test_verificar_dice_que_notas_cambiaron(db, capsys):
+    almacen = abrir(db)
+    cli.main(["sellar", "--db", db])
+    almacen._db.execute("UPDATE notas SET titulo = 'x' WHERE id = 2")
+    almacen._db.execute("DELETE FROM enlaces")
+    almacen._db.execute("DELETE FROM notas WHERE id = 1")
+    almacen._db.execute("UPDATE lotes SET raiz = 'x'")
+    almacen._db.commit()
+    almacen.cerrar()
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as fin:
+        cli.main(["verificar", "--db", db])
+
+    assert fin.value.code == 1
+    salida = capsys.readouterr().out
+    assert "Nota #2: alterada" in salida
+    assert "Nota #1: borrada" in salida
+    assert "Lote 1: " in salida
+    assert "Sin cambios" not in salida
+
+
+def test_verificar_sin_nada_sellado(db, capsys):
+    cli.main(["verificar", "--db", db])
+
+    salida = capsys.readouterr().out
+    assert "Nada sellado" in salida and "Sin sellar: 3" in salida
+
+
+def test_prueba_de_una_nota_sin_sellar(db, capsys):
+    with pytest.raises(SystemExit) as fin:
+        cli.main(["prueba", "1", "--db", db])
+
+    assert fin.value.code == 1
+    captura = capsys.readouterr()
+    assert "sin sellar" in captura.err and captura.out == ""
+
+
+@pytest.mark.parametrize("contenido", [None, b"{", b"\xff", b"[]"])
+def test_comprobar_un_archivo_que_no_sirve(tmp_path, monkeypatch, capsys, contenido):
+    monkeypatch.chdir(tmp_path)
+    if contenido is not None:
+        (tmp_path / "p.json").write_bytes(contenido)
+
+    with pytest.raises(SystemExit) as fin:
+        cli.main(["comprobar", "p.json"])
+
+    assert fin.value.code == 1
+    captura = capsys.readouterr()
+    assert captura.err and captura.out == ""
     assert not (tmp_path / "cotejo.db").exists()

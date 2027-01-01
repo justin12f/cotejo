@@ -1,16 +1,26 @@
-"""Comandos `ronda`, `buscar`, `historia`, `agrupar`, `temas` y `tema`."""
+"""Comandos de Cotejo.
+
+Capturar y buscar: `ronda`, `buscar`, `historia`. Temas: `agrupar`, `temas`,
+`tema`. Prueba de existencia: `sellar`, `verificar`, `prueba`, `comprobar`.
+"""
 
 import argparse
+import json
 import os
+import sys
 from datetime import datetime, timezone
+from typing import NoReturn
 
 from cotejo.agrupar import UMBRAL_TEMA, Tema, agrupar, tema, temas
 from cotejo.almacen import abrir
-from cotejo.almacen.base import Fila
+from cotejo.almacen.base import Almacen, Fila
 from cotejo.descargar import obscura
 from cotejo.embeddings import embeber
 from cotejo.fuentes import leer_fuentes
 from cotejo.ronda import Resumen, ronda
+from cotejo.sello import (
+    SinPrueba, Verificacion, comprobar, leer_prueba, prueba, sellar, verificar,
+)
 
 
 def _natural(texto: str) -> int:
@@ -52,7 +62,7 @@ def _argumentos() -> argparse.ArgumentParser:
     comandos = parser.add_subparsers(dest="comando", required=True)
 
     orden = comandos.add_parser("ronda", parents=[comun, con_umbral],
-                                help="capturar notas y agruparlas")
+                                help="capturar notas, agruparlas y sellarlas")
     orden.add_argument("--fuentes", default="fuentes.toml", metavar="RUTA",
                        help="lista de medios (por omisión: %(default)s)")
     orden.add_argument("--limite", type=_natural, metavar="N",
@@ -76,6 +86,17 @@ def _argumentos() -> argparse.ArgumentParser:
     orden = comandos.add_parser("tema", parents=[comun],
                                 help="cronología de una historia")
     orden.add_argument("id", type=_id, metavar="ID", help="el que da `temas`")
+
+    comandos.add_parser("sellar", parents=[comun],
+                        help="meter en un lote encadenado las notas sin sellar")
+    comandos.add_parser("verificar", parents=[comun],
+                        help="buscar cambios o borrados en lo ya sellado")
+    orden = comandos.add_parser("prueba", parents=[comun],
+                                help="prueba de una nota sellada, en JSON")
+    orden.add_argument("id", type=_id, metavar="ID", help="el de la nota")
+    orden = comandos.add_parser("comprobar",
+                                help="comprobar una prueba, sin la base")
+    orden.add_argument("archivo", metavar="ARCHIVO", help="lo que dio `prueba`")
     return parser
 
 
@@ -142,13 +163,85 @@ def _resumen(resumen: Resumen) -> str:
         f"Errores: {resumen.errores}",
         f"Sin vector: {resumen.sin_vector}",
         f"Agrupadas: {resumen.agrupadas}",
+        f"Selladas: {resumen.selladas}",
         f"Tiempo: {resumen.segundos:.1f} s",
     ))
+
+
+def _sellado(almacen: Almacen) -> str:
+    nuevo = sellar(almacen)
+    lineas = [f"Selladas: {nuevo.hojas if nuevo else 0}"]
+    lote = nuevo or next(reversed(almacen.lotes()), None)
+    if lote:
+        lineas += [
+            "El hash del último lote solo prueba fechas ante terceros si se publica"
+            " fuera de este archivo:",
+            f"Lote {lote.lote}: {lote.hash}",
+        ]
+    return "\n".join(lineas)
+
+
+def _revision(revision: Verificacion) -> str:
+    lineas = [f"Nota #{id}: alterada después de sellarla" for id in revision.alteradas]
+    lineas += [f"Nota #{id}: borrada después de sellarla" for id in revision.borradas]
+    lineas += [f"Lote {numero}: {fallo}" for numero, fallo in revision.fallos]
+    if revision.integro:
+        lineas.append(
+            "Sin cambios en lo sellado." if revision.lotes else "Nada sellado."
+        )
+    lineas += [
+        f"Lotes: {revision.lotes}",
+        f"Selladas: {revision.notas}",
+        f"Sin sellar: {revision.sin_sellar}",
+    ]
+    if revision.ultimo:
+        lineas += [
+            "Si faltan los últimos lotes o se rehízo toda la cadena, aquí no se ve:"
+            " compara con un hash publicado fuera.",
+            f"Hash del último lote: {_legible(str(revision.ultimo))}",
+        ]
+    return "\n".join(lineas)
+
+
+def _json(datos: dict) -> str:
+    """JSON que se puede leer, con los caracteres de control escapados."""
+    return "".join(
+        c if c.isprintable() or c == "\n" else json.dumps(c)[1:-1]
+        for c in json.dumps(datos, ensure_ascii=False, indent=2)
+    )
+
+
+def _comprobada(datos: dict) -> str:
+    nota, lote = datos["nota"], datos["lote"]
+    return "\n".join((
+        "Prueba válida: la nota estaba en el lote.",
+        datos["alcance"],
+        *(f"{clave}: {_legible(valor or 'no consta')}"
+          for clave, valor in nota.items()),
+        f"Lote {lote['lote']}, sellado según el archivo:"
+        f" {_legible(lote['sellado_en'])}",
+        f"Hash del lote: {lote['hash']}",
+    ))
+
+
+def _fallar(mensaje: str) -> NoReturn:
+    print(mensaje, file=sys.stderr)
+    raise SystemExit(1)
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = _argumentos()
     args = parser.parse_args(argv)
+
+    if args.comando == "comprobar":
+        try:
+            datos = leer_prueba(args.archivo)
+        except (OSError, ValueError) as error:
+            _fallar(f"La prueba no es válida: no se pudo leer {args.archivo}: {error}")
+        if not comprobar(datos):
+            _fallar("La prueba no es válida: está mal formada o la cambiaron.")
+        print(_comprobada(datos))
+        return
 
     if args.comando == "ronda":
         # Antes de abrir la base: una ruta mal escrita no debe crearla.
@@ -182,6 +275,21 @@ def main(argv: list[str] | None = None) -> None:
         if args.comando == "tema":
             grupo = tema(almacen, args.id)
             print(_cronologia(grupo) if grupo else "Sin resultados.")
+            return
+        if args.comando == "sellar":
+            print(_sellado(almacen))
+            return
+        if args.comando == "verificar":
+            revision = verificar(almacen)
+            print(_revision(revision))
+            if not revision.integro:
+                raise SystemExit(1)
+            return
+        if args.comando == "prueba":
+            try:
+                print(_json(prueba(almacen, args.id)))
+            except SinPrueba as error:
+                _fallar(f"Sin prueba: {error}.")
             return
         consulta = almacen.historia if args.comando == "historia" else almacen.buscar
         filas = consulta(args.texto)
