@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cotejo"
+version = "0.1.0"
+description = "Archivo público y abierto de noticias de medios mexicanos"
+requires-python = ">=3.14"
+license = "MIT"
+dependencies = [
+    "feedparser",
+    "trafilatura",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["cotejo"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
