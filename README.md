@@ -14,7 +14,7 @@ durante la ronda.
 
 ## Instalación
 
-Probado en Linux x86-64. Necesita Python 3.14 o más nuevo.
+Probado en Linux x86-64. Necesita Python 3.12 o más nuevo.
 
 ### 1. Cotejo
 

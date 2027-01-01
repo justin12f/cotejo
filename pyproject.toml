@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "cotejo"
 version = "0.1.0"
 description = "Archivo público y abierto de noticias de medios mexicanos"
-requires-python = ">=3.14"
+requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
     "feedparser",
