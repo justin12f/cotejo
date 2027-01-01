@@ -57,7 +57,10 @@ def descubrir(fuente: Fuente) -> list[str]:
         ) from error
 
     # Como flujo: feedparser puede tomar unos bytes sueltos por URL o archivo.
-    canal = feedparser.parse(BytesIO(contenido))
+    try:
+        canal = feedparser.parse(BytesIO(contenido))
+    except Exception as error:  # entradas hostiles hacen fallar a feedparser
+        raise ErrorFuente(f"{fuente.nombre}: RSS ilegible: {error}") from error
 
     # dict conserva el orden de llegada y descarta repetidos.
     enlaces = {}

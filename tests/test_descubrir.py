@@ -95,3 +95,10 @@ def test_fallo_de_descarga_lanza_error_fuente(monkeypatch, error):
 
     with pytest.raises(ErrorFuente, match="Ejemplo"):
         descubrir(FUENTE)
+
+
+def test_error_del_lector_de_rss_lanza_error_fuente(monkeypatch):
+    servir(monkeypatch, "rss_entidad_invalida.xml")
+
+    with pytest.raises(ErrorFuente, match="Ejemplo: RSS ilegible"):
+        descubrir(FUENTE)
