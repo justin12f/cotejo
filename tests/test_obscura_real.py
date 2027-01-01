@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(
     not shutil.which("obscura"), reason="sin obscura instalado"
 )
 
-NOTA = "<html><head><title>Nota</title></head><body><p>texto ñ</p>{}</body></html>"
+NOTA = "<html><head><title>Nota</title></head><body><p>texto ñ</p><p>a\u2028b\u2029c\u0085d</p>{}</body></html>"
 GUION = (
     "<script>setTimeout(() => document.body.append('tardío'), 400);"
     "history.replaceState({}, '', '/otra')</script>"
@@ -68,7 +68,9 @@ def sitio(monkeypatch):
 
 
 def test_baja_la_pagina_con_dos_peticiones_y_un_robots(sitio):
-    assert "texto ñ" in obscura(f"{sitio.base}/nota")
+    html = obscura(f"{sitio.base}/nota")
+
+    assert "texto ñ" in html and "a\u2028b\u2029c\u0085d" in html
     assert sitio.pedidas == {"/robots.txt": 1, "/nota": 2}
     assert sitio.agentes == {"cotejo/0.1"}
 

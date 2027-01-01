@@ -54,6 +54,8 @@ def _sin_otras_fechas(html: str):
     for elemento in arbol.xpath(
         "//comment() | //script | //meta | //time | //abbr | //*[@itemprop]"
     ):
+        if elemento.getparent() is None:  # la raíz no se puede quitar
+            continue
         if not isinstance(elemento.tag, str):  # un comentario
             elemento.drop_tree()
         elif elemento.tag == "script":

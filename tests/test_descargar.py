@@ -90,7 +90,7 @@ def ejecutar(monkeypatch):
                         resultado["isError"] = True
                 lineas.append(
                     json.dumps({"jsonrpc": "2.0", "id": mensaje["id"],
-                                "result": resultado})
+                                "result": resultado}, ensure_ascii=False)
                 )
             return "\n".join(lineas) + "\n"
 
@@ -125,6 +125,12 @@ def test_una_redireccion_solo_a_obscura_es_un_error(ejecutar):
 
     with pytest.raises(ErrorDescarga, match="otra página.*https://ejemplo.mx/"):
         obscura(URL)
+
+
+def test_los_separadores_de_linea_unicode_no_parten_la_respuesta(ejecutar):
+    ejecutar.html = "<p>uno\u2028dos\u2029tres\u0085cuatro</p>"
+
+    assert obscura(URL) == ejecutar.html
 
 
 def test_una_pagina_reescrita_por_javascript_se_acepta(ejecutar):

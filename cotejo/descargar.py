@@ -102,7 +102,10 @@ def _llamada(id: int, herramienta: str, **argumentos) -> dict:
 def _leer(salida: str) -> dict[int, str]:
     """Texto de la respuesta a cada llamada, por id."""
     textos = {}
-    for linea in salida.splitlines():
+    # splitlines() también cortaría en U+2028 y otros que el HTML puede traer.
+    for linea in salida.split("\n"):
+        if not linea.strip():
+            continue
         respuesta = json.loads(linea)
         if respuesta.get("id") not in (1, 2, 3):
             continue

@@ -147,6 +147,14 @@ def test_una_marca_de_actualizacion_en_el_cuerpo_tampoco(marca):
     assert _limpiar(_pagina(cuerpo=marca + PARRAFO * 5)).fecha_declarada is None
 
 
+def test_una_marca_en_la_raiz_no_hace_fallar():
+    html = _pagina(PUBLICADA.format("2026-03-04")).replace(
+        "<html>", '<html itemscope itemprop="dateModified">'
+    )
+
+    assert _limpiar(html).fecha_declarada == date(2026, 3, 4)
+
+
 def test_marca_de_wordpress_publicada_y_sin_cambios():
     marca = (
         '<time class="entry-date published updated"'
