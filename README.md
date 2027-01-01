@@ -19,7 +19,7 @@ Probado en Linux x86-64. Necesita Python 3.12 o más nuevo.
 ### 1. Cotejo
 
 ```sh
-git clone <URL-del-repositorio> cotejo   # sustituye por la dirección real
+git clone https://github.com/justin12f/cotejo.git
 cd cotejo
 python3 -m venv .venv
 . .venv/bin/activate
