@@ -1,0 +1,165 @@
+"""Una ronda de captura: descubrir, descargar, limpiar, deduplicar y guardar."""
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+from cotejo.almacen.base import Almacen
+from cotejo.deduplicar import clasificar
+from cotejo.descargar import Descargador
+from cotejo.descubrir import descubrir
+from cotejo.embeddings import Embeber, recordar
+from cotejo.limpiar import limpiar
+from cotejo.modelos import Fuente
+
+PAUSA_SEGUNDOS = 2
+FALLOS_OLLAMA = 3
+
+
+@dataclass
+class Resumen:
+    """Qué pasó en una ronda."""
+
+    nuevas: int = 0
+    versiones: int = 0
+    copias: int = 0
+    parecidas: int = 0
+    sin_cambios: int = 0
+    descartadas: int = 0  # sin texto suficiente
+    errores: int = 0
+    sin_vector: int = 0
+    segundos: float = 0.0
+
+
+def _ahora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def ronda(
+    fuentes: list[Fuente],
+    almacen: Almacen,
+    descargadores: dict[str, Descargador],
+    embeber: Embeber,
+    *,
+    limite: int | None = None,
+    dormir: Callable[[float], None] = time.sleep,
+    reloj: Callable[[], datetime] = _ahora,
+) -> Resumen:
+    """Captura las fuentes una tras otra; un fallo se registra y se sigue.
+
+    Baja las URLs del RSS que no estén archivadas (como mucho `limite` notas
+    nuevas por fuente) y vuelve a visitar las que toque revisar.
+    """
+    inicio = time.monotonic()
+    resumen = Resumen()
+    sitios: set[str] = set()
+    fallos_seguidos = 0
+
+    def anotar_error(fuente: str, mensaje: str) -> None:
+        almacen.registrar_error(fuente, mensaje)
+        resumen.errores += 1
+
+    def pedir(url: str) -> None:
+        """Espera si a ese sitio ya se le pidió algo en esta ronda."""
+        sitio = urlsplit(url).netloc.lower()
+        if sitio in sitios:
+            dormir(PAUSA_SEGUNDOS)
+        sitios.add(sitio)
+
+    def vectorizar(texto: str) -> list[float] | None:
+        """`embeber`, sin insistir cuando Ollama no contesta."""
+        nonlocal fallos_seguidos
+        if fallos_seguidos >= FALLOS_OLLAMA:
+            return None
+        vector = embeber(texto)
+        if vector is not None:
+            fallos_seguidos = 0
+            return vector
+        fallos_seguidos += 1
+        if fallos_seguidos == FALLOS_OLLAMA:
+            anotar_error(
+                "Ollama",
+                f"Ollama no responde ({FALLOS_OLLAMA} fallos seguidos): el resto"
+                " de la ronda queda sin vector",
+            )
+        return None
+
+    def capturar(url: str, fuente: Fuente, descargar: Descargador) -> bool:
+        """Visita una URL; True si guardó una nota de una URL nueva."""
+        pedir(url)
+        nota = limpiar(descargar(url), url, fuente.nombre, reloj())
+        if nota is None:
+            resumen.descartadas += 1
+            return False
+
+        memo = recordar(vectorizar)
+        etiqueta, otro, puntaje = clasificar(nota, almacen, memo)
+        if etiqueta == "igual":
+            resumen.sin_cambios += 1
+            return False
+
+        id = almacen.guardar(nota)
+        vector = memo(nota.texto)
+        if vector is None:
+            resumen.sin_vector += 1
+        else:
+            almacen.guardar_vector(id, vector)
+        if etiqueta in ("copia", "parecida"):
+            almacen.enlazar(id, otro, etiqueta, puntaje)
+        almacen.marcar_visto(id, nota.visto_en)
+
+        match etiqueta:
+            case "version":
+                resumen.versiones += 1
+                return False
+            case "copia":
+                resumen.copias += 1
+            case "parecida":
+                resumen.parecidas += 1
+            case _:
+                resumen.nuevas += 1
+        return True
+
+    def intentar(url: str, fuente: Fuente, descargar: Descargador) -> bool:
+        try:
+            return capturar(url, fuente, descargar)
+        except Exception as error:  # una nota rara no detiene la ronda
+            anotar_error(fuente.nombre, f"{url}: {error!r}")
+            return False
+
+    # Se decide antes de empezar, para no revisitar lo recién guardado.
+    revisitas: dict[str, list[str]] = {}
+    for url in almacen.por_revisar(reloj()):
+        revisitas.setdefault(almacen.versiones(url)[-1].fuente, []).append(url)
+
+    for fuente in fuentes:
+        descargar = descargadores.get(fuente.descargador)
+        if descargar is None:
+            anotar_error(
+                fuente.nombre, f"descargador desconocido: {fuente.descargador!r}"
+            )
+            continue
+
+        pedir(fuente.rss)
+        try:
+            enlaces = descubrir(fuente)
+        except Exception as error:  # sin RSS aún se pueden revisitar sus notas
+            anotar_error(fuente.nombre, str(error))
+            enlaces = []
+
+        for url in revisitas.get(fuente.nombre, []):
+            intentar(url, fuente, descargar)
+            # Aunque falle o no cambie cuenta como visita: no insistir enseguida.
+            almacen.marcar_visto(almacen.id_ultima(url), reloj())
+
+        guardadas = 0
+        for url in enlaces:
+            if limite is not None and guardadas >= limite:
+                break
+            if almacen.id_ultima(url) is None:
+                guardadas += intentar(url, fuente, descargar)
+
+    resumen.segundos = time.monotonic() - inicio
+    return resumen

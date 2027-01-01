@@ -1,0 +1,282 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from cotejo import descubrir
+from cotejo.descargar import ErrorDescarga
+from cotejo.modelos import Fuente
+from cotejo.ronda import PAUSA_SEGUNDOS, ronda
+
+# vectores_recientes mide desde el reloj real.
+INICIO = datetime.now(timezone.utc)
+
+UNA = Fuente("Una", "https://una.mx/feed")
+DOS = Fuente("Dos", "https://dos.mx/feed")
+A = "https://una.mx/a"
+B = "https://una.mx/b"
+C = "https://dos.mx/c"
+
+
+def pagina(tema):
+    parrafo = (
+        f"La investigación sobre {tema} revisa contratos, aduanas y empresas "
+        "que participaron en la operación durante los últimos años del sexenio. "
+    )
+    return (
+        f"<html><head><title>{tema}</title></head><body><article>"
+        f"<h1>{tema}</h1><p>{parrafo * 2}</p><p>Fin del reporte de {tema}.</p>"
+        "</article></body></html>"
+    )
+
+
+class Web:
+    """RSS y páginas de mentira."""
+
+    def __init__(self, monkeypatch):
+        self.feeds = {}
+        self.paginas = {}
+        self.pedidas = []
+        monkeypatch.setattr(descubrir, "_bajar", self._rss)
+
+    def publicar(self, fuente, *urls):
+        items = "".join(f"<item><link>{url}</link></item>" for url in urls)
+        self.feeds[fuente.rss] = f'<rss version="2.0"><channel>{items}</channel></rss>'
+        for url in urls:
+            self.paginas.setdefault(url, pagina(url))
+
+    def _rss(self, url):
+        if url not in self.feeds:
+            raise OSError("sin conexión")
+        return self.feeds[url].encode("utf-8")
+
+    def descargar(self, url):
+        self.pedidas.append(url)
+        contenido = self.paginas[url]
+        if isinstance(contenido, Exception):
+            raise contenido
+        return contenido
+
+
+class Vectores:
+    """Un vector distinto por texto: nada se parece a nada."""
+
+    def __init__(self):
+        self.textos = []
+
+    def __call__(self, texto):
+        self.textos.append(texto)
+        vector = [0.0] * 32
+        vector[len(self.textos) - 1] = 1.0
+        return vector
+
+
+@pytest.fixture
+def web(monkeypatch):
+    return Web(monkeypatch)
+
+
+def correr(almacen, web, fuentes=(UNA, DOS), embeber=None, horas=0, **opciones):
+    opciones.setdefault("dormir", lambda segundos: None)
+    return ronda(
+        list(fuentes),
+        almacen,
+        {"obscura": web.descargar},
+        embeber or Vectores(),
+        reloj=lambda: INICIO + timedelta(hours=horas),
+        **opciones,
+    )
+
+
+def errores(almacen):
+    return almacen._db.execute("SELECT fuente, mensaje FROM errores").fetchall()
+
+
+def enlaces(almacen):
+    return almacen._db.execute(
+        "SELECT id, original_id, tipo FROM enlaces"
+    ).fetchall()
+
+
+def test_guarda_las_notas_nuevas_con_vector(almacen, web):
+    web.publicar(UNA, A, B)
+    web.publicar(DOS, C)
+    vectores = Vectores()
+
+    resumen = correr(almacen, web, embeber=vectores)
+
+    assert (resumen.nuevas, resumen.errores, resumen.sin_vector) == (3, 0, 0)
+    assert len(vectores.textos) == 3  # uno por nota
+    assert len(almacen.vectores_recientes(7)) == 3
+    assert resumen.segundos >= 0
+
+
+def test_una_fuente_rota_no_detiene_las_demas(almacen, web):
+    web.publicar(DOS, C)  # el RSS de UNA no responde
+
+    resumen = correr(almacen, web)
+
+    assert (resumen.nuevas, resumen.errores) == (1, 1)
+    assert almacen.id_ultima(C) is not None
+    assert [fuente for fuente, _ in errores(almacen)] == ["Una"]
+
+
+@pytest.mark.parametrize("fallo", [ErrorDescarga("403"), RuntimeError("raro")])
+def test_una_nota_rota_no_detiene_las_demas(almacen, web, fallo):
+    web.publicar(UNA, A, B)
+    web.paginas[A] = fallo
+
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.nuevas, resumen.errores) == (1, 1)
+    assert almacen.id_ultima(B) is not None
+    assert A in errores(almacen)[0][1]
+
+
+def test_descargador_desconocido(almacen, web):
+    rara = Fuente("Rara", "https://rara.mx/feed", descargador="puppeteer")
+    web.publicar(rara, "https://rara.mx/x")
+    web.publicar(DOS, C)
+
+    resumen = correr(almacen, web, fuentes=[rara, DOS])
+
+    assert (resumen.nuevas, resumen.errores) == (1, 1)
+    assert web.pedidas == [C]
+    assert "puppeteer" in errores(almacen)[0][1]
+
+
+def test_pagina_sin_texto_se_descarta(almacen, web):
+    web.publicar(UNA, A)
+    web.paginas[A] = "<html><body><p>Acceso denegado</p></body></html>"
+
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.descartadas, resumen.nuevas, resumen.errores) == (1, 0, 0)
+    assert almacen.id_ultima(A) is None
+
+
+def test_segunda_ronda_no_duplica(almacen, web):
+    web.publicar(UNA, A, B)
+    correr(almacen, web, fuentes=[UNA])
+    web.pedidas.clear()
+
+    resumen = correr(almacen, web, fuentes=[UNA], horas=1)
+
+    assert web.pedidas == []
+    assert (resumen.nuevas, resumen.versiones, resumen.sin_cambios) == (0, 0, 0)
+    assert len(almacen.versiones(A)) == 1
+
+
+def test_revisita_sin_cambios_marca_la_visita(almacen, web):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+
+    resumen = correr(almacen, web, fuentes=[UNA], horas=7)
+    web.pedidas.clear()
+    correr(almacen, web, fuentes=[UNA], horas=8)  # aún no toca otra visita
+
+    assert resumen.sin_cambios == 1
+    assert web.pedidas == []
+    assert len(almacen.versiones(A)) == 1
+
+
+def test_revisita_de_una_nota_cambiada_crea_version(almacen, web):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    web.publicar(UNA, B)  # A ya salió del RSS
+    web.paginas[A] = pagina("la versión corregida")
+
+    resumen = correr(almacen, web, fuentes=[UNA], horas=7)
+
+    assert (resumen.versiones, resumen.nuevas) == (1, 1)
+    assert len(almacen.versiones(A)) == 2
+    assert enlaces(almacen) == []
+
+
+def test_revisita_aunque_el_rss_falle(almacen, web):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    del web.feeds[UNA.rss]
+
+    resumen = correr(almacen, web, fuentes=[UNA], horas=7)
+
+    assert (resumen.sin_cambios, resumen.errores) == (1, 1)
+
+
+@pytest.mark.parametrize("contenido", [ErrorDescarga("403"), "<html></html>"])
+def test_revisita_fallida_tambien_cuenta_como_visita(almacen, web, contenido):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    web.paginas[A] = contenido
+    correr(almacen, web, fuentes=[UNA], horas=7)
+    web.pedidas.clear()
+
+    correr(almacen, web, fuentes=[UNA], horas=8)
+
+    assert web.pedidas == []
+
+
+def test_copia_y_parecida_se_enlazan(almacen, web):
+    web.publicar(UNA, A, B)
+    web.publicar(DOS, C)
+    web.paginas[B] = web.paginas[A]
+
+    # Mismo vector para todo: C, con otro texto, es parecida.
+    resumen = correr(almacen, web, embeber=lambda texto: [1.0, 0.0])
+
+    assert (resumen.nuevas, resumen.copias, resumen.parecidas) == (1, 1, 1)
+    original = almacen.id_ultima(A)
+    assert enlaces(almacen) == [
+        (almacen.id_ultima(B), original, "copia"),
+        # Empate de coseno entre A y su copia: clasificar toma la más nueva.
+        (almacen.id_ultima(C), almacen.id_ultima(B), "parecida"),
+    ]
+
+
+def test_deja_de_llamar_a_ollama_tras_tres_fallos(almacen, web):
+    web.publicar(UNA, *[f"https://una.mx/{i}" for i in range(5)])
+    llamadas = []
+
+    resumen = correr(almacen, web, fuentes=[UNA], embeber=llamadas.append)
+
+    assert len(llamadas) == 3
+    assert (resumen.nuevas, resumen.sin_vector, resumen.errores) == (5, 5, 1)
+    assert errores(almacen)[0][0] == "Ollama"
+
+
+def test_los_fallos_de_ollama_deben_ser_seguidos(almacen, web):
+    web.publicar(UNA, *[f"https://una.mx/{i}" for i in range(6)])
+    respuestas = [None, None, [1.0, 0.0], None, None, [0.0, 1.0]]
+
+    resumen = correr(
+        almacen, web, fuentes=[UNA], embeber=lambda texto: respuestas.pop(0)
+    )
+
+    assert respuestas == []
+    assert (resumen.sin_vector, resumen.errores) == (4, 0)
+
+
+def test_limite_de_notas_nuevas_por_fuente(almacen, web):
+    web.publicar(UNA, A, B, "https://una.mx/d")
+    web.publicar(DOS, C)
+    web.paginas[A] = ErrorDescarga("403")  # no cuenta para el límite
+
+    resumen = correr(almacen, web, limite=1)
+
+    assert resumen.nuevas == 2
+    assert web.pedidas == [A, B, C]
+
+
+def test_pausa_entre_peticiones_al_mismo_sitio(almacen, web):
+    web.publicar(UNA, A, B)
+    web.publicar(DOS, "https://otro.mx/x")
+    eventos = []
+    descargar = web.descargar
+    web.descargar = lambda url: eventos.append(url) or descargar(url)
+
+    correr(almacen, web, dormir=eventos.append)
+
+    # El RSS ya fue una petición a una.mx; otro.mx se pide por primera vez.
+    assert eventos == [
+        PAUSA_SEGUNDOS, A, PAUSA_SEGUNDOS, B, "https://otro.mx/x",
+    ]
+    assert PAUSA_SEGUNDOS == 2
