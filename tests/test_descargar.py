@@ -105,7 +105,8 @@ def test_devuelve_el_html_y_respeta_robots(ejecutar):
 
     ((comando, opciones),) = ejecutar.llamadas
     assert comando == [
-        "obscura", "fetch", "--obey-robots", "--dump", "html", "-q", URL,
+        "obscura", "fetch", "--obey-robots", "--user-agent", "cotejo/0.1",
+        "--dump", "html", "-q", URL,
     ]
     assert opciones["timeout"] == 60
     assert not opciones.get("shell")
@@ -175,7 +176,7 @@ def test_comprueba_antes_de_bajar_sin_leer_el_cuerpo(red, ejecutar):
     obscura(URL)
 
     assert red.peticiones == [
-        (URL, "cotejo/0.1", 20), (ROBOTS, "cotejo/0.1", 20),
+        (ROBOTS, "cotejo/0.1", 20), (URL, "cotejo/0.1", 20),
     ]
     pagina = red.respuestas[0]
     assert pagina.leidos == 0
@@ -217,7 +218,7 @@ def test_codifica_los_caracteres_no_ascii(red, ejecutar):
     obscura("https://ejemplo.mx/año?q=a%20b&r=é")
 
     codificada = "https://ejemplo.mx/a%C3%B1o?q=a%20b&r=%C3%A9"
-    assert red.urls()[0] == codificada
+    assert red.urls()[1] == codificada
     assert ejecutar.llamadas[0][0][-1] == codificada
 
 
@@ -227,7 +228,7 @@ def test_baja_la_url_final_y_revisa_sus_reglas(red, ejecutar):
 
     obscura(URL)
 
-    assert red.urls() == [URL, "https://otro.mx/robots.txt"]
+    assert red.urls() == [ROBOTS, URL, "https://otro.mx/robots.txt"]
     assert ejecutar.llamadas[0][0][-1] == final
     assert "--obey-robots" in ejecutar.llamadas[0][0]
 
@@ -239,6 +240,16 @@ def test_redireccion_a_ruta_prohibida_no_ejecuta_obscura(red, ejecutar):
     with pytest.raises(ErrorDescarga, match="robots"):
         obscura(URL)
 
+    assert ejecutar.llamadas == []
+
+
+def test_una_url_prohibida_no_se_pide(red, ejecutar):
+    red.cuerpos[ROBOTS] = b"User-agent: *\nDisallow: /nota\n"
+
+    with pytest.raises(ErrorDescarga, match="robots"):
+        obscura(URL)
+
+    assert red.urls() == [ROBOTS]
     assert ejecutar.llamadas == []
 
 

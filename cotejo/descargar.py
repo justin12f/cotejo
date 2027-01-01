@@ -62,6 +62,12 @@ def _robots(url: str) -> RobotFileParser | None:
     return reglas
 
 
+def _exigir_permiso(url: str) -> None:
+    reglas = _robots(url)
+    if reglas is None or not reglas.can_fetch(AGENTE, url):
+        raise ErrorDescarga(f"{url}: robots.txt no permite bajarla")
+
+
 def _comprobar(url: str) -> str:
     """URL final de la página, si responde bien y robots.txt la permite.
 
@@ -69,13 +75,13 @@ def _comprobar(url: str) -> str:
     """
     try:
         # Solo se codifica lo que no es ASCII, como las tildes de una ruta.
-        with _abrir(quote(url, safe=string.punctuation)) as respuesta:
+        codificada = quote(url, safe=string.punctuation)
+        _exigir_permiso(codificada)  # antes de pedir la página
+        with _abrir(codificada) as respuesta:
             final = respuesta.geturl()
         if not _es_web(final):
             raise ErrorDescarga(f"{url}: redirige fuera de http: {final!r}")
-        reglas = _robots(final)
-        if reglas is None or not reglas.can_fetch(AGENTE, final):
-            raise ErrorDescarga(f"{final}: robots.txt no permite bajarla")
+        _exigir_permiso(final)
     except ErrorDescarga:
         raise
     except Exception as error:
@@ -89,8 +95,8 @@ def obscura(url: str) -> str:
     """HTML de la página según `obscura fetch`.
 
     No se disfraza ni usa proxies: si el sitio bloquea, se respeta.
-    Antes se pide la página con urllib para descartar errores HTTP y revisar
-    robots.txt en la URL final, que es la que recibe obscura.
+    Antes revisa robots.txt, pide la página con urllib para descartar errores
+    HTTP y vuelve a revisarlo en la URL final, que es la que recibe obscura.
     """
     # También impide que una URL se tome como opción del comando.
     if not _es_web(url):
@@ -98,7 +104,8 @@ def obscura(url: str) -> str:
     url = _comprobar(url)
 
     comando = [
-        "obscura", "fetch", "--obey-robots", "--dump", "html", "-q", url,
+        "obscura", "fetch", "--obey-robots", "--user-agent", AGENTE,
+        "--dump", "html", "-q", url,
     ]
     try:
         proceso = subprocess.run(
