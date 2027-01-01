@@ -10,7 +10,7 @@ UMBRAL_PARECIDA = 0.92
 DIAS_PARECIDA = 7
 
 
-def _coseno(a: list[float], b: list[float]) -> float:
+def coseno(a: list[float], b: list[float]) -> float:
     # Vectores de distinto tamaño (otro modelo) no se comparan.
     if len(a) != len(b):
         return 0.0
@@ -45,7 +45,7 @@ def clasificar(
     if vector is not None:
         puntaje, parecida = max(
             (
-                (_coseno(vector, otro), id)
+                (coseno(vector, otro), id)
                 for id, otro in almacen.vectores_recientes(DIAS_PARECIDA)
             ),
             default=(0.0, None),

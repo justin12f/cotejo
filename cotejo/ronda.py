@@ -1,4 +1,4 @@
-"""Una ronda de captura: descubrir, descargar, limpiar, deduplicar y guardar."""
+"""Una ronda: descubrir, descargar, limpiar, deduplicar, guardar y agrupar."""
 
 import time
 from collections.abc import Callable
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+from cotejo.agrupar import UMBRAL_TEMA, agrupar
 from cotejo.almacen.base import Almacen
 from cotejo.deduplicar import clasificar
 from cotejo.descargar import Descargador, ErrorDescarga
@@ -30,6 +31,7 @@ class Resumen:
     descartadas: int = 0  # sin texto suficiente
     errores: int = 0
     sin_vector: int = 0
+    agrupadas: int = 0  # puestas en una historia
     segundos: float = 0.0
 
 
@@ -44,13 +46,14 @@ def ronda(
     embeber: Embeber,
     *,
     limite: int | None = None,
+    umbral: float = UMBRAL_TEMA,
     reloj: Callable[[], datetime] = _ahora,
 ) -> Resumen:
     """Captura las fuentes una tras otra; un fallo se registra y se sigue.
 
     Baja las URLs del RSS que no estén archivadas (como mucho `limite` notas
     nuevas por fuente) y vuelve a visitar las que toque revisar. Las pausas entre
-    peticiones las pone `cortesia`.
+    peticiones las pone `cortesia`. Al terminar agrupa por tema con `umbral`.
     """
     inicio = time.monotonic()
     resumen = Resumen()
@@ -179,6 +182,11 @@ def ronda(
                 break
             if almacen.id_ultima(url) is None:
                 guardadas += intentar(url, fuente, descargar)
+
+    try:
+        resumen.agrupadas = agrupar(almacen, umbral)
+    except Exception as error:  # lo capturado ya está guardado
+        anotar_error("Agrupación", repr(error))
 
     resumen.segundos = time.monotonic() - inicio
     return resumen

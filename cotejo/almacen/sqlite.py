@@ -2,10 +2,11 @@
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cotejo.almacen.base import Fila
+from cotejo.almacen.base import Fila, Miembro, NotaTema
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -43,6 +44,13 @@ CREATE TABLE IF NOT EXISTS errores (
     fuente TEXT NOT NULL,
     mensaje TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS temas (
+    id INTEGER PRIMARY KEY REFERENCES notas (id),
+    historia INTEGER NOT NULL REFERENCES notas (id),
+    puntaje REAL,
+    asignada_en TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS temas_historia ON temas (historia);
 """
 
 
@@ -54,7 +62,8 @@ def _utc(fecha: datetime) -> str:
 class AlmacenSQLite:
     def __init__(self, ruta: str | Path, modelo: str | None = None):
         self._modelo = modelo or modelo_actual()
-        self._db = sqlite3.connect(ruta)
+        # Agrupar retiene el bloqueo de escritura más que los 5 s por omisión.
+        self._db = sqlite3.connect(ruta, timeout=60)
         # lower() y LIKE de SQLite solo pliegan ASCII (no "Ú").
         self._db.create_function("plegar", 1, str.casefold, deterministic=True)
         self._db.execute("PRAGMA foreign_keys = ON")
@@ -185,6 +194,56 @@ class AlmacenSQLite:
 
     def historia(self, texto: str) -> list[Fila]:
         return self._filas(texto)
+
+    @contextmanager
+    def agrupando(self, rehacer: bool):
+        with self._db:
+            # El bloqueo de escritura, antes de leer qué falta.
+            self._db.execute("BEGIN IMMEDIATE")
+            if rehacer:
+                self._db.execute("DELETE FROM temas")
+            filas = self._db.execute(
+                "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"
+                " n.visto_en, CASE WHEN n.modelo = ? THEN n.vector END, t.historia"
+                " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
+                " LEFT JOIN temas t ON t.id = n.id ORDER BY n.visto_en, n.id",
+                (self._modelo,),
+            )
+            yield [
+                NotaTema(id, primera, original, datetime.fromisoformat(visto),
+                         vector and json.loads(vector), historia)
+                for id, primera, original, visto, vector, historia in filas
+            ]
+
+    def asignar_tema(
+        self, id: int, historia: int, puntaje: float | None, cuando: datetime
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO temas (id, historia, puntaje, asignada_en)"
+            " VALUES (?, ?, ?, ?)",
+            (id, historia, puntaje, _utc(cuando)),
+        )
+
+    def miembros(self, historia: int | None = None) -> list[Miembro]:
+        filtro = "" if historia is None else "WHERE t.historia = ?"
+        filas = self._db.execute(
+            "WITH numeradas AS (SELECT id, url, fuente, titulo, visto_en,"
+            "  row_number() OVER (PARTITION BY url ORDER BY id) AS version,"
+            "  count(*) OVER (PARTITION BY url) AS versiones,"
+            "  min(id) OVER (PARTITION BY url) AS primera_id FROM notas)"
+            " SELECT n.id, n.url, n.fuente, n.titulo, n.visto_en,"
+            " e.original_id, e.tipo, n.version, n.versiones, n.primera_id,"
+            " t.historia, t.puntaje, t.asignada_en"
+            " FROM numeradas n JOIN temas t ON t.id = n.id"
+            " LEFT JOIN enlaces e ON e.id = n.id"
+            f" {filtro} ORDER BY n.visto_en, n.id",
+            () if historia is None else (historia,),
+        )
+        return [
+            Miembro(id, url, fuente, titulo, datetime.fromisoformat(visto), *resto,
+                    datetime.fromisoformat(asignada))
+            for id, url, fuente, titulo, visto, *resto, asignada in filas
+        ]
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         with self._db:

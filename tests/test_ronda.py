@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 import pytest
 
 from cotejo import descubrir, limpiar
+from cotejo.agrupar import temas
 from cotejo.descargar import ErrorDescarga, obscura
 from cotejo.modelos import Fuente
 from cotejo.ronda import ronda
@@ -402,3 +403,36 @@ def test_ni_un_bloqueo_ni_la_portada_se_archivan_como_version(
     assert resumen.versiones == 0
     assert len(almacen.versiones(A)) == 1
     assert any(A in mensaje for _, mensaje in errores(almacen))
+
+
+def test_la_ronda_agrupa_al_terminar(almacen, web):
+    web.publicar(UNA, A)
+    web.publicar(DOS, C)
+
+    resumen = correr(almacen, web, embeber=lambda texto: [1.0, 0.0])
+
+    assert resumen.agrupadas == 2
+    [grupo] = temas(almacen, min_medios=1)
+    assert len(grupo.notas) == 2
+
+
+def test_la_ronda_usa_el_umbral_que_se_le_da(almacen, web):
+    web.publicar(UNA, A, B)
+    vectores = [[1.0, 0.0], [0.8, 0.6]]
+
+    correr(almacen, web, fuentes=[UNA], embeber=lambda t: vectores.pop(0), umbral=0.9)
+
+    assert len(temas(almacen, min_medios=1)) == 2
+
+
+def test_un_fallo_al_agrupar_no_pierde_la_ronda(almacen, web, monkeypatch):
+    web.publicar(UNA, A)
+
+    def fallar(*args, **kwargs):
+        raise RuntimeError("fallo")
+
+    monkeypatch.setattr("cotejo.ronda.agrupar", fallar)
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.nuevas, resumen.agrupadas, resumen.errores) == (1, 0, 1)
+    assert errores(almacen)[0][0] == "Agrupación"

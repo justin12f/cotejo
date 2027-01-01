@@ -1,5 +1,6 @@
 """Interfaz común de los almacenes."""
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -21,6 +22,27 @@ class Fila:
     version: int  # 1 es la primera que se guardó de esa URL
     versiones: int  # cuántas hay de esa URL
     primera_id: int  # id de la versión 1
+
+
+@dataclass
+class Miembro(Fila):
+    """Nota de una historia."""
+
+    historia: int
+    puntaje: float | None  # None si la abrió o si siguió a su original
+    asignada_en: datetime
+
+
+@dataclass
+class NotaTema:
+    """Lo que se necesita de una nota para agruparla."""
+
+    id: int
+    primera_id: int  # id de la versión 1 de su URL
+    original_id: int | None
+    visto_en: datetime
+    vector: list[float] | None  # None sin vector del modelo actual
+    historia: int | None
 
 
 class Almacen(Protocol):
@@ -56,6 +78,21 @@ class Almacen(Protocol):
 
     def historia(self, texto: str) -> list[Fila]:
         """Como `buscar`, más las otras versiones de cada URL que coincide."""
+
+    def agrupando(self, rehacer: bool) -> AbstractContextManager[list[NotaTema]]:
+        """Todas las notas en orden de captura, dentro de una transacción.
+
+        Nadie más agrupa hasta salir; si sale con un error no queda nada. Con
+        `rehacer` primero borra lo asignado.
+        """
+
+    def asignar_tema(
+        self, id: int, historia: int, puntaje: float | None, cuando: datetime
+    ) -> None:
+        """Pone una nota en una historia. Solo dentro de `agrupando`."""
+
+    def miembros(self, historia: int | None = None) -> list[Miembro]:
+        """Notas agrupadas (de una historia o de todas), por `visto_en`."""
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         """Guarda un error de captura."""

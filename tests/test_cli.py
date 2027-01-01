@@ -182,3 +182,71 @@ def test_argumentos_invalidos(argumentos, tmp_path, monkeypatch, capsys):
 
     assert salida.value.code == 2
     assert capsys.readouterr().err
+
+
+def agrupables(destino):
+    almacen = abrir(destino)
+    ids = []
+    for ruta, dias, vector in (("a", 0, [1.0, 0.0]), ("b", 1, [0.8, 0.6])):
+        ids.append(almacen.guardar(nota(ruta, dias, f"Nota\x1b {ruta}", f"h{ruta}")))
+        almacen.guardar_vector(ids[-1], vector)
+    almacen.cerrar()
+    return ids
+
+
+def test_agrupar_temas_y_tema(destino, capsys):
+    a, b = agrupables(destino)
+
+    cli.main(["agrupar", "--db", destino])
+    assert capsys.readouterr().out == "Agrupadas: 2\n"
+
+    cli.main(["temas", "--db", destino])
+    [linea] = capsys.readouterr().out.splitlines()
+    for dato in (f"#{a}", "2 medios independientes", "2 notas", "Nota a",
+                 "2027-01-01 12:00 UTC", "2027-01-02 12:00 UTC"):
+        assert dato in linea
+    assert "\x1b" not in linea
+
+    cli.main(["tema", str(a), "--db", destino])
+    salida = capsys.readouterr().out
+    cabeza, primera, segunda = salida.splitlines()
+    assert "2 medios independientes" in cabeza and "automátic" in cabeza
+    assert primera.startswith(f"#{a} ") and "coseno" not in primera
+    assert segunda.startswith(f"#{b} ") and segunda.endswith("[coseno 0.80]")
+    assert "\x1b" not in salida
+
+
+def test_umbral_rehacer_y_min_medios(destino, capsys):
+    a, b = agrupables(destino)
+    cli.main(["agrupar", "--db", destino])
+    cli.main(["agrupar", "--rehacer", "--umbral", "0.9", "--db", destino])
+    capsys.readouterr()
+
+    cli.main(["temas", "--db", destino])
+    assert capsys.readouterr().out == "Sin resultados.\n"
+    cli.main(["temas", "--min-medios", "1", "--db", destino])
+    lineas = capsys.readouterr().out.splitlines()
+    assert [x.split()[0] for x in lineas] == [f"#{a}", f"#{b}"]
+    assert "1 medio independiente | 1 nota |" in lineas[0]
+
+
+def test_tema_que_no_existe(destino, capsys):
+    cli.main(["tema", "999", "--db", destino])
+
+    assert capsys.readouterr().out == "Sin resultados.\n"
+
+
+@pytest.mark.parametrize(
+    "argumentos",
+    [["agrupar", "--umbral", "nan"], ["agrupar", "--umbral", "1.5"],
+     ["temas", "--min-medios", "-1"], ["tema", "x"], ["tema", str(2**63)]],
+)
+def test_argumentos_invalidos_de_temas(argumentos, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(SystemExit) as salida:
+        cli.main(argumentos)
+
+    assert salida.value.code == 2
+    assert capsys.readouterr().err
+    assert not (tmp_path / "cotejo.db").exists()

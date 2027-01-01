@@ -1,11 +1,12 @@
 """Almacén sobre Postgres con pgvector (extra `cotejo[postgres]`)."""
 
 import json
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import psycopg
 
-from cotejo.almacen.base import Fila
+from cotejo.almacen.base import Fila, Miembro, NotaTema
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -50,6 +51,13 @@ CREATE TABLE IF NOT EXISTS errores (
     fuente TEXT NOT NULL,
     mensaje TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS temas (
+    id BIGINT PRIMARY KEY REFERENCES notas (id),
+    historia BIGINT NOT NULL REFERENCES notas (id),
+    puntaje DOUBLE PRECISION,
+    asignada_en TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS temas_historia ON temas (historia);
 """
 
 
@@ -204,6 +212,55 @@ class AlmacenPostgres:
 
     def historia(self, texto: str) -> list[Fila]:
         return self._filas(texto)
+
+    @contextmanager
+    def agrupando(self, rehacer: bool):
+        with self._db.transaction():
+            # Antes de leer qué falta: dos procesos no agrupan a la vez.
+            self._bloquear("cotejo:agrupar")
+            if rehacer:
+                self._db.execute("DELETE FROM temas")
+            filas = self._db.execute(
+                "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"
+                " n.visto_en, CASE WHEN n.modelo = %s THEN n.vector::real[] END,"
+                " t.historia"
+                " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
+                " LEFT JOIN temas t ON t.id = n.id ORDER BY n.visto_en, n.id",
+                (self._modelo,),
+            )
+            yield [
+                NotaTema(id, primera, original, _utc(visto), vector, historia)
+                for id, primera, original, visto, vector, historia in filas
+            ]
+
+    def asignar_tema(
+        self, id: int, historia: int, puntaje: float | None, cuando: datetime
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO temas (id, historia, puntaje, asignada_en)"
+            " VALUES (%s, %s, %s, %s)",
+            (id, historia, puntaje, _utc(cuando)),
+        )
+
+    def miembros(self, historia: int | None = None) -> list[Miembro]:
+        filtro = "" if historia is None else "WHERE t.historia = %s"
+        filas = self._db.execute(
+            "WITH numeradas AS (SELECT id, url, fuente, titulo, visto_en,"
+            "  row_number() OVER (PARTITION BY url ORDER BY id) AS version,"
+            "  count(*) OVER (PARTITION BY url) AS versiones,"
+            "  min(id) OVER (PARTITION BY url) AS primera_id FROM notas)"
+            " SELECT n.id, n.url, n.fuente, n.titulo, n.visto_en,"
+            " e.original_id, e.tipo, n.version, n.versiones, n.primera_id,"
+            " t.historia, t.puntaje, t.asignada_en"
+            " FROM numeradas n JOIN temas t ON t.id = n.id"
+            " LEFT JOIN enlaces e ON e.id = n.id"
+            f" {filtro} ORDER BY n.visto_en, n.id",
+            () if historia is None else (historia,),
+        )
+        return [
+            Miembro(id, url, fuente, titulo, _utc(visto), *resto, _utc(asignada))
+            for id, url, fuente, titulo, visto, *resto, asignada in filas
+        ]
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         self._db.execute(
