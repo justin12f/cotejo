@@ -1,7 +1,7 @@
 import sqlite3
 from contextlib import closing, contextmanager
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from threading import Barrier
 
 from cotejo.almacen import abrir
@@ -77,6 +77,15 @@ def test_versiones_conserva_todos_los_campos_y_la_zona(almacen):
     assert leida == original
     assert leida.visto_en.utcoffset() == timedelta(0)
     assert leida.fecha_declarada.utcoffset() == timedelta(hours=-6)
+
+
+def test_una_fecha_declarada_sin_hora_vuelve_sin_hora(almacen):
+    almacen.guardar(nota(fecha_declarada=date(2026, 12, 31)))
+
+    [leida] = almacen.versiones(nota().url)
+
+    assert leida.fecha_declarada == date(2026, 12, 31)
+    assert type(leida.fecha_declarada) is date
 
 
 def test_versiones_de_url_desconocida(almacen):

@@ -7,10 +7,10 @@ import psycopg
 
 from cotejo.almacen.base import Fila
 from cotejo.embeddings import modelo_actual
-from cotejo.modelos import Nota
+from cotejo.modelos import Nota, leer_fecha_declarada
 
 # `vector` va sin dimensión fija: cada modelo tiene la suya. `fecha_declarada`
-# es texto para conservar la zona que declaró el medio. Las columnas `_plegado`
+# es texto: conserva la zona, y una fecha sin hora sigue sin hora. Las columnas `_plegado`
 # guardan `str.casefold`, para buscar igual que en SQLite sea cual sea la
 # configuración regional del servidor.
 ESQUEMA = """
@@ -117,7 +117,7 @@ class AlmacenPostgres:
                 titulo=titulo,
                 texto=texto,
                 autor=autor,
-                fecha_declarada=declarada and datetime.fromisoformat(declarada),
+                fecha_declarada=leer_fecha_declarada(declarada),
                 visto_en=_utc(visto),
                 hash=h,
             )

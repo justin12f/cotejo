@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from cotejo import descubrir
+from cotejo import descubrir, limpiar
 from cotejo.descargar import ErrorDescarga, obscura
 from cotejo.modelos import Fuente
 from cotejo.ronda import ronda
@@ -156,6 +156,25 @@ def test_pagina_sin_texto_se_descarta(almacen, web):
 
     assert (resumen.descartadas, resumen.nuevas, resumen.errores) == (1, 0, 0)
     assert almacen.id_ultima(A) is None
+
+
+def test_un_fallo_del_extractor_queda_en_errores(almacen, web, monkeypatch):
+    web.publicar(UNA, A, B)
+    extraer = limpiar.trafilatura.bare_extraction
+
+    def fallar(html, **opciones):
+        if opciones["url"] == A:
+            raise RuntimeError("fallo interno")
+        return extraer(html, **opciones)
+
+    monkeypatch.setattr(limpiar.trafilatura, "bare_extraction", fallar)
+
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.nuevas, resumen.errores, resumen.descartadas) == (1, 1, 0)
+    [(fuente, mensaje)] = errores(almacen)
+    assert fuente == "Una"
+    assert A in mensaje and "fallo interno" in mensaje
 
 
 def test_segunda_ronda_no_duplica(almacen, web):

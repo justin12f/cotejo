@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cotejo.almacen.base import Fila
 from cotejo.embeddings import modelo_actual
-from cotejo.modelos import Nota
+from cotejo.modelos import Nota, leer_fecha_declarada
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS notas (
@@ -98,7 +98,7 @@ class AlmacenSQLite:
                 titulo=titulo,
                 texto=texto,
                 autor=autor,
-                fecha_declarada=declarada and datetime.fromisoformat(declarada),
+                fecha_declarada=leer_fecha_declarada(declarada),
                 visto_en=datetime.fromisoformat(visto),
                 hash=h,
             )

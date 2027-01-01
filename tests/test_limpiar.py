@@ -4,7 +4,7 @@ import hashlib
 import subprocess
 import sys
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -71,13 +71,14 @@ def test_entrada_inservible_da_none(html):
     assert _limpiar(html) is None
 
 
-def test_fallo_del_extractor_da_none(monkeypatch):
+def test_fallo_del_extractor_se_propaga(monkeypatch):
     def reventar(*args, **kwargs):
         raise RuntimeError("fallo interno")
 
     monkeypatch.setattr(modulo.trafilatura, "bare_extraction", reventar)
 
-    assert _limpiar(_leer("nota_ejemplo.html")) is None
+    with pytest.raises(RuntimeError, match="fallo interno"):
+        _limpiar(_leer("nota_ejemplo.html"))
 
 
 def test_sin_titulo_autor_ni_fecha():
@@ -88,12 +89,95 @@ def test_sin_titulo_autor_ni_fecha():
     assert nota.fecha_declarada is None
 
 
-def test_fecha_sin_hora_es_medianoche_utc():
-    cabecera = '<meta property="article:published_time" content="2026-03-04">'
+PUBLICADA = '<meta property="article:published_time" content="{}">'
+MODIFICADA = '<meta property="article:modified_time" content="2026-03-09T08:00:00-06:00">'
+
+
+@pytest.mark.parametrize(
+    "declarada, esperada",
+    [
+        # Con zona: se respeta.
+        ("2026-03-04T18:30:00-05:00", datetime(2026, 3, 4, 23, 30, tzinfo=timezone.utc)),
+        ("2026-03-04T18:30:00Z", datetime(2026, 3, 4, 18, 30, tzinfo=timezone.utc)),
+        ("2026-03-04T00:00:00-06:00", datetime(2026, 3, 4, 6, 0, tzinfo=timezone.utc)),
+        # Sin zona: hora del centro de México (UTC-6).
+        ("2026-03-04T18:30:00", datetime(2026, 3, 5, 0, 30, tzinfo=timezone.utc)),
+        ("2026-03-04 18:30:00", datetime(2026, 3, 5, 0, 30, tzinfo=timezone.utc)),
+        # En julio de 2021 aún había horario de verano (UTC-5).
+        ("2021-07-04T18:30:00", datetime(2021, 7, 4, 23, 30, tzinfo=timezone.utc)),
+        # Sin hora: solo el día, sin inventarle una.
+        ("2026-03-04", date(2026, 3, 4)),
+        ("2026-03-04T00:00:00", date(2026, 3, 4)),
+    ],
+)
+def test_fecha_declarada(declarada, esperada):
+    fecha = _limpiar(_pagina(PUBLICADA.format(declarada))).fecha_declarada
+
+    assert fecha == esperada
+    assert type(fecha) is type(esperada)
+
+
+@pytest.mark.parametrize(
+    "cabecera",
+    [
+        MODIFICADA,
+        '<meta name="last-modified" content="2026-03-09">',
+        '<meta property="og:updated_time" content="2026-03-09T08:00:00-06:00">',
+        '<meta itemprop="dateModified" content="2026-03-09T08:00:00-06:00">',
+        '<meta http-equiv="last-modified" content="2026-03-09">',
+        '<meta itemprop="copyrightYear" content="2026">',
+        '<script type="application/ld+json">'
+        '{"@type": "NewsArticle", "dateModified": "2026-03-09T08:00:00-06:00"}</script>',
+        '<script>var pagina = {"generada": "2026-03-09T08:00:00-06:00"}</script>',
+        "<!-- en caché desde 2026-03-09T08:00:00-06:00 -->",
+    ],
+)
+def test_la_fecha_de_modificacion_no_pasa_por_declarada(cabecera):
+    assert _limpiar(_pagina(cabecera)).fecha_declarada is None
+
+
+@pytest.mark.parametrize(
+    "marca",
+    [
+        '<time itemprop="dateModified" datetime="2026-03-09T08:00:00-06:00">9 mar</time>',
+        '<time class="updated" datetime="2026-03-09T08:00:00-06:00">9 mar</time>',
+    ],
+)
+def test_una_marca_de_actualizacion_en_el_cuerpo_tampoco(marca):
+    assert _limpiar(_pagina(cuerpo=marca + PARRAFO * 5)).fecha_declarada is None
+
+
+def test_marca_de_wordpress_publicada_y_sin_cambios():
+    marca = (
+        '<time class="entry-date published updated"'
+        ' datetime="2026-03-04T18:30:00-06:00">4 mar</time>'
+    )
+
+    nota = _limpiar(_pagina(cuerpo=marca + PARRAFO * 5))
+
+    assert nota.fecha_declarada == datetime(2026, 3, 5, 0, 30, tzinfo=timezone.utc)
+
+
+def test_json_ld_con_las_dos_fechas():
+    cabecera = (
+        '<script type="application/ld+json">{"dateModified": "2026-03-09T08:00:00-06:00",'
+        ' "datePublished": "2026-03-04T18:30:00-06:00"}</script>'
+    )
 
     nota = _limpiar(_pagina(cabecera))
 
-    assert nota.fecha_declarada == datetime(2026, 3, 4, tzinfo=timezone.utc)
+    assert nota.fecha_declarada == datetime(2026, 3, 5, 0, 30, tzinfo=timezone.utc)
+
+
+def test_la_fecha_de_la_url_no_le_quita_la_hora_a_la_declarada():
+    url = "https://diario.example/2026/03/04/mercado"
+    con_hora = limpiar(
+        _pagina(PUBLICADA.format("2026-03-04T18:30:00-06:00")), url, "Diario", VISTO
+    )
+    sin_marca = limpiar(_pagina(MODIFICADA), url, "Diario", VISTO)
+
+    assert con_hora.fecha_declarada == datetime(2026, 3, 5, 0, 30, tzinfo=timezone.utc)
+    assert sin_marca.fecha_declarada == date(2026, 3, 4)
 
 
 def test_fechas_del_cuerpo_no_cuentan_como_declaradas():
