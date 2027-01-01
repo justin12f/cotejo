@@ -57,7 +57,8 @@ ollama pull bge-m3
 ```
 
 Sin Ollama la captura funciona, pero las notas quedan sin vector y no se marcan
-como parecidas (las copias idénticas sí se detectan).
+como parecidas (las copias idénticas sí se detectan). El vector se calcula
+después, en la siguiente `ronda` o `agrupar` con Ollama encendido.
 
 ## Uso
 
@@ -99,7 +100,7 @@ etiquetados por un agente de IA, **no por una persona**.
 ### Historias (capa 2)
 
 ```sh
-cotejo agrupar               # pone en una historia las notas que faltan
+cotejo agrupar               # calcula vectores y agrupa las notas que faltan
 cotejo temas                 # historias con 2 o más medios independientes
 cotejo tema 42               # su cronología; 42 es el id que da `temas`
 cotejo agrupar --rehacer     # borra lo agrupado y lo calcula de nuevo
@@ -110,21 +111,41 @@ la historia cuyo centroide le quede más cerca, si el coseno llega a 0.70
 (`--umbral`) y la historia tiene notas a 7 días o menos; si no, abre una. Las
 versiones, copias y parecidas siguen a su original, y una copia o parecida **no
 suma un medio independiente**. Como «parecida» marca a veces notas redactadas
-aparte, el número de medios puede quedarse corto. Una nota sin vector (Ollama
-apagado) queda fuera hasta que lo tenga, salvo que siga a su original; `ronda` no
-calcula después los vectores que faltaron.
+aparte, el número de medios puede quedarse corto.
+
+**Notas sin vector.** Si Ollama estaba apagado, la nota queda fuera de las
+historias, salvo que siga a su original. Antes de agrupar, `ronda` y `agrupar`
+calculan los vectores que falten en todo el archivo; tras 3 fallos seguidos lo
+dejan para la próxima vez. «Sin vector» dice cuántas notas quedan así. A las
+recuperadas ya no se les busca parecida: dos textos casi iguales cuentan entonces
+como dos medios independientes, y el número de medios puede quedar inflado. Las
+copias idénticas no dependen del vector.
+
+**Al cambiar opciones:**
+
+- Si agrupas con otro `--umbral`, dale el mismo a `ronda`: no se guarda, y las
+  notas nuevas entrarían con 0.70.
+- No uses `--rehacer` durante una ronda. En SQLite bloquea la base mientras
+  calcula; si tarda más de 60 segundos, la ronda no puede guardar y se corta.
+- Con otro modelo (`COTEJO_MODELO`) hay que recalcular los vectores de todo el
+  archivo, y lo hace la siguiente `ronda` o `agrupar`: cuenta 1.5 s o más por nota.
+  Si ninguna nota tiene vector del modelo nuevo, `--rehacer` avisa y no borra nada;
+  si solo lo tienen algunas, las demás quedan sin historia hasta tenerlo.
 
 Una historia es una **suposición automática, fechada y con puntaje**, no una
 verdad: que dos notas compartan historia no dice que hablen del mismo hecho, ni
 que un medio copiara a otro. Con el umbral de 0.70, en la prueba:
 
 - Los 30 pares que lo calibraron los etiquetó un agente de IA, **no una persona**
-  («mismo hecho o su seguimiento», sí o no). Comparando el coseno de cada par con
-  el umbral, 0.70 acertó 24; 0.65 y 0.75 acertaron 19. Es una aproximación: al
-  agrupar se compara cada nota con el centroide, no con otra nota.
+  («mismo hecho o su seguimiento», sí o no) y marcó 7 como dudosos. Comparando el
+  coseno de cada par con el umbral, 0.70 acertó 24 de 30; 0.60, 0.675 y 0.72, 22;
+  0.65 y 0.75, 19. La ventaja de 0.70 es de dos pares, menos que los dudosos. Además
+  es una aproximación: al agrupar se compara cada nota con el centroide, no con
+  otra nota.
 - De las 25 historias de dos o más medios, el mismo agente vio, sobre todo por los
-  títulos, que 9 mezclaban cosas distintas: columnas de opinión sobre «los retos de
-  2027», detenciones distintas, dos pleitos por anuncios electorales.
+  títulos, que 9 mezclaban cosas distintas: columnas sobre los retos de 2027 con
+  notas de la presidencia del INE, detenciones de dos grupos criminales distintos,
+  dos pleitos por anuncios electorales.
 - Con 0.65 se encadenaron 33 notas de temas sin relación en una sola historia. Con
   0.75 esa mezcla casi desaparece, pero historias reales salen partidas.
 - Son notas de **un solo día**. La ventana de 7 días y la deriva de una historia a
@@ -141,7 +162,8 @@ cotejo prueba 42 > p.json    # prueba de la nota 42
 cotejo comprobar p.json      # la comprueba sin la base
 ```
 
-`ronda` ya sella al terminar. Cada nota es una hoja (SHA-256 de dirección, medio,
+`ronda` ya sella al terminar; si los lotes están alterados no sella nada y te manda
+a `cotejo verificar`. Cada nota es una hoja (SHA-256 de dirección, medio,
 título, hash del texto, fecha declarada y cuándo la vimos); cada lote es un árbol
 de Merkle ([RFC 6962](https://www.rfc-editor.org/rfc/rfc6962)) que lleva el hash
 del anterior. `verificar` recalcula todo desde las notas, dice qué nota se alteró
