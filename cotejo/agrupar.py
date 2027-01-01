@@ -4,6 +4,7 @@ Una historia se nombra con el id de la nota que la abrió. El agrupamiento es
 automático: una afirmación fechada y con puntaje, no una verdad.
 """
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -32,6 +33,8 @@ class _Historia:
     primera: datetime
     ultima: datetime
 
+    norma: float | None = None  # de `suma`; None si hay que calcularla
+
     def agregar(self, nota: NotaTema) -> None:
         self.primera = min(self.primera, nota.visto_en)
         self.ultima = max(self.ultima, nota.visto_en)
@@ -41,6 +44,13 @@ class _Historia:
             self.suma = list(nota.vector)
         else:
             self.suma = [a + b for a, b in zip(self.suma, nota.vector)]
+        self.norma = None
+
+    def parecido(self, vector: list[float], norma: float) -> float:
+        """Coseno con el centroide."""
+        if self.norma is None:
+            self.norma = math.hypot(*self.suma)
+        return coseno(vector, self.suma, norma, self.norma)
 
 
 def _raices(notas: Sequence[NotaTema | Miembro]) -> dict[int, int]:
@@ -48,10 +58,18 @@ def _raices(notas: Sequence[NotaTema | Miembro]) -> dict[int, int]:
 
     Una versión viene de la primera versión de su URL; una copia o parecida,
     de su original. Las que comparten raíz forman una familia.
+
+    El origen siempre es anterior (de id menor): un enlace a sí misma o a una
+    posterior no se sigue, así que no hay ciclos.
     """
-    origen = {
-        n.id: n.primera_id if n.primera_id != n.id else n.original_id for n in notas
-    }
+    origen = {}
+    for n in notas:
+        if n.primera_id != n.id:
+            origen[n.id] = n.primera_id
+        elif n.original_id is not None and n.original_id < n.id:
+            origen[n.id] = n.original_id
+        else:
+            origen[n.id] = None
 
     def raiz(id: int) -> int:
         while origen[id] in origen:
@@ -59,6 +77,44 @@ def _raices(notas: Sequence[NotaTema | Miembro]) -> dict[int, int]:
         return id
 
     return {id: raiz(id) for id in origen}
+
+
+def _cargar_vectores(
+    almacen: Almacen,
+    notas: list[NotaTema],
+    raices: dict[int, int],
+    de_familia: dict[int, int],
+    historias: dict[int, _Historia],
+    ventana: timedelta,
+) -> None:
+    """Pone en `notas` solo los vectores que pueden influir en esta pasada.
+
+    Son los de las pendientes y los de las historias a su alcance: las que
+    tocan su ventana y las que van a recibir a una seguidora.
+    """
+    pendientes = [n for n in notas if n.historia is None]
+    # Las que hay que comparar: con vector y sin familia ya colocada.
+    fechas = [
+        n.visto_en
+        for n in pendientes
+        if n.tiene_vector and raices[n.id] not in de_familia
+    ]
+    if not fechas:
+        return
+    desde, hasta = min(fechas) - ventana, max(fechas) + ventana
+    alcance = {de_familia.get(raices[n.id]) for n in pendientes}
+    alcance |= {
+        id for id, h in historias.items() if h.ultima >= desde and h.primera <= hasta
+    }
+    leer = [
+        n for n in notas
+        if n.tiene_vector and (n.historia is None or n.historia in alcance)
+    ]
+    vectores = almacen.vectores_de([n.id for n in leer])
+    for n in leer:
+        n.vector = vectores[n.id]
+        if n.historia is not None:  # ya anotada: falta sumarla al centroide
+            historias[n.historia].agregar(n)
 
 
 def _asignar(
@@ -93,6 +149,9 @@ def _asignar(
         if nota.historia is not None:
             anotar(nota, nota.historia)
     pendientes = [n for n in notas if n.historia is None]
+    if not any(n.tiene_vector or raices[n.id] in de_familia for n in pendientes):
+        return 0
+    _cargar_vectores(almacen, notas, raices, de_familia, historias, ventana)
 
     for nota in pendientes:  # en orden de captura
         historia = de_familia.get(raices[nota.id])
@@ -102,9 +161,10 @@ def _asignar(
             continue
         if nota.vector is None:
             continue
+        norma = math.hypot(*nota.vector)
         puntaje, historia = max(
             (
-                (coseno(nota.vector, h.suma), id)
+                (h.parecido(nota.vector, norma), id)
                 for id, h in historias.items()
                 if h.suma is not None
                 and h.primera - ventana <= nota.visto_en <= h.ultima + ventana

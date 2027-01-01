@@ -104,7 +104,8 @@ def ronda(
             resumen.sin_vector += 1
         else:
             almacen.guardar_vector(id, vector)
-        if etiqueta in ("copia", "parecida"):
+        # Con rondas solapadas `guardar` puede devolver la nota con la que casó.
+        if etiqueta in ("copia", "parecida") and otro != id:
             almacen.enlazar(id, otro, etiqueta, puntaje)
         almacen.marcar_visto(id, nota.visto_en)
 

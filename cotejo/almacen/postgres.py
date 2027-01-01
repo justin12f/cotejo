@@ -222,16 +222,25 @@ class AlmacenPostgres:
                 self._db.execute("DELETE FROM temas")
             filas = self._db.execute(
                 "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"
-                " n.visto_en, CASE WHEN n.modelo = %s THEN n.vector::real[] END,"
+                " n.visto_en,"
+                " n.vector IS NOT NULL AND n.modelo IS NOT DISTINCT FROM %s,"
                 " t.historia"
                 " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
                 " LEFT JOIN temas t ON t.id = n.id ORDER BY n.visto_en, n.id",
                 (self._modelo,),
             )
             yield [
-                NotaTema(id, primera, original, _utc(visto), vector, historia)
-                for id, primera, original, visto, vector, historia in filas
+                NotaTema(id, primera, original, _utc(visto), tiene, historia)
+                for id, primera, original, visto, tiene, historia in filas
             ]
+
+    def vectores_de(self, ids: list[int]) -> dict[int, list[float]]:
+        filas = self._db.execute(
+            "SELECT id, vector::real[] FROM notas"
+            " WHERE vector IS NOT NULL AND modelo = %s AND id = ANY(%s)",
+            (self._modelo, ids),
+        )
+        return dict(filas.fetchall())
 
     def asignar_tema(
         self, id: int, historia: int, puntaje: float | None, cuando: datetime

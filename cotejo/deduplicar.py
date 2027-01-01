@@ -10,11 +10,21 @@ UMBRAL_PARECIDA = 0.92
 DIAS_PARECIDA = 7
 
 
-def coseno(a: list[float], b: list[float]) -> float:
+def coseno(
+    a: list[float],
+    b: list[float],
+    norma_a: float | None = None,
+    norma_b: float | None = None,
+) -> float:
+    """Coseno de dos vectores; las normas, si ya están calculadas."""
     # Vectores de distinto tamaño (otro modelo) no se comparan.
     if len(a) != len(b):
         return 0.0
-    normas = math.hypot(*a) * math.hypot(*b)
+    if norma_a is None:
+        norma_a = math.hypot(*a)
+    if norma_b is None:
+        norma_b = math.hypot(*b)
+    normas = norma_a * norma_b
     return math.sumprod(a, b) / normas if normas else 0.0
 
 

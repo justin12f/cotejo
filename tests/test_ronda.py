@@ -436,3 +436,17 @@ def test_un_fallo_al_agrupar_no_pierde_la_ronda(almacen, web, monkeypatch):
 
     assert (resumen.nuevas, resumen.agrupadas, resumen.errores) == (1, 0, 1)
     assert errores(almacen)[0][0] == "Agrupación"
+
+
+def test_una_ronda_solapada_no_enlaza_la_nota_consigo_misma(almacen, web):
+    web.publicar(UNA, A)
+
+    def embeber(texto):
+        # Otra ronda guarda la misma nota mientras esta calcula su vector.
+        otra = limpiar.limpiar(web.paginas[A], A, UNA.nombre, INICIO)
+        almacen.guardar_vector(almacen.guardar(otra), [1.0, 0.0])
+        return [1.0, 0.0]
+
+    correr(almacen, web, fuentes=[UNA], embeber=embeber)
+
+    assert enlaces(almacen) == []

@@ -41,8 +41,9 @@ class NotaTema:
     primera_id: int  # id de la versión 1 de su URL
     original_id: int | None
     visto_en: datetime
-    vector: list[float] | None  # None sin vector del modelo actual
+    tiene_vector: bool  # del modelo actual
     historia: int | None
+    vector: list[float] | None = None  # se lee aparte, con `vectores_de`
 
 
 class Almacen(Protocol):
@@ -80,11 +81,14 @@ class Almacen(Protocol):
         """Como `buscar`, más las otras versiones de cada URL que coincide."""
 
     def agrupando(self, rehacer: bool) -> AbstractContextManager[list[NotaTema]]:
-        """Todas las notas en orden de captura, dentro de una transacción.
+        """Todas las notas, sin vectores, en orden de captura y en una transacción.
 
         Nadie más agrupa hasta salir; si sale con un error no queda nada. Con
         `rehacer` primero borra lo asignado.
         """
+
+    def vectores_de(self, ids: list[int]) -> dict[int, list[float]]:
+        """Vectores del modelo actual de esas notas."""
 
     def asignar_tema(
         self, id: int, historia: int, puntaje: float | None, cuando: datetime

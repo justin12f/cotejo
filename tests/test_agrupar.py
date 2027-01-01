@@ -285,3 +285,67 @@ def test_si_falla_a_medias_no_queda_nada_a_medias(almacen, monkeypatch):
         agrupar(almacen, 0.70, rehacer=True)
 
     assert historias(almacen) == {a: {a}, b: {b}}
+
+
+@pytest.mark.parametrize("ciclo", ["consigo_misma", "entre_dos"])
+def test_un_enlace_circular_no_cuelga(almacen, ciclo):
+    a = guardar(almacen, "a", angulo(0))
+    b = guardar(almacen, "b", angulo(0))
+    if ciclo == "consigo_misma":
+        almacen.enlazar(a, a, "parecida", 1.0)
+    else:
+        almacen.enlazar(a, b, "copia", 1.0)
+        almacen.enlazar(b, a, "copia", 1.0)
+
+    assert agrupar(almacen, 0.70) == 2
+    assert historias(almacen) == {a: {a, b}}
+
+
+def espiar_vectores(almacen, monkeypatch):
+    """Anota de qué notas se pide el vector."""
+    pedidos = []
+    leer = almacen.vectores_de
+
+    def espia(ids):
+        pedidos.append(set(ids))
+        return leer(ids)
+
+    monkeypatch.setattr(almacen, "vectores_de", espia)
+    return pedidos
+
+
+def test_sin_nada_pendiente_no_lee_vectores(almacen, monkeypatch):
+    a = guardar(almacen, "a", angulo(0))
+    guardar(almacen, "sin-vector")
+    agrupar(almacen, 0.70)
+    pedidos = espiar_vectores(almacen, monkeypatch)
+
+    assert agrupar(almacen, 0.70) == 0
+    assert pedidos == []
+
+    # Una seguidora entra por su enlace: no hay nada que comparar.
+    guardar(almacen, "copia", angulo(0), original=a)
+    assert agrupar(almacen, 0.70) == 1
+    assert pedidos == []
+
+
+def test_solo_lee_los_vectores_a_su_alcance(almacen, monkeypatch):
+    guardar(almacen, "vieja", angulo(0))
+    cercana = guardar(almacen, "cercana", angulo(90), dias=25)
+    agrupar(almacen, 0.70)
+    pedidos = espiar_vectores(almacen, monkeypatch)
+    nueva = guardar(almacen, "nueva", angulo(90), dias=30)
+
+    assert agrupar(almacen, 0.70) == 1
+    assert pedidos == [{cercana, nueva}]
+    assert {n.id for n in tema(almacen, cercana).notas} == {cercana, nueva}
+
+
+def test_una_historia_vieja_revivida_por_una_version_se_compara(almacen):
+    a = guardar(almacen, "a", angulo(0))
+    agrupar(almacen, 0.70)
+    version = guardar(almacen, "a", angulo(0), version="2", dias=30)
+    nueva = guardar(almacen, "b", angulo(10), dias=31)
+
+    assert agrupar(almacen, 0.70) == 2
+    assert historias(almacen) == {a: {a, version, nueva}}

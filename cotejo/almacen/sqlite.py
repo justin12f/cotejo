@@ -204,16 +204,25 @@ class AlmacenSQLite:
                 self._db.execute("DELETE FROM temas")
             filas = self._db.execute(
                 "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"
-                " n.visto_en, CASE WHEN n.modelo = ? THEN n.vector END, t.historia"
+                " n.visto_en, n.vector IS NOT NULL AND n.modelo IS ?, t.historia"
                 " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
                 " LEFT JOIN temas t ON t.id = n.id ORDER BY n.visto_en, n.id",
                 (self._modelo,),
             )
             yield [
                 NotaTema(id, primera, original, datetime.fromisoformat(visto),
-                         vector and json.loads(vector), historia)
-                for id, primera, original, visto, vector, historia in filas
+                         bool(tiene), historia)
+                for id, primera, original, visto, tiene, historia in filas
             ]
+
+    def vectores_de(self, ids: list[int]) -> dict[int, list[float]]:
+        # json_each: los ids van en un solo parámetro, sean los que sean.
+        filas = self._db.execute(
+            "SELECT id, vector FROM notas WHERE vector IS NOT NULL AND modelo = ?"
+            " AND id IN (SELECT value FROM json_each(?))",
+            (self._modelo, json.dumps(ids)),
+        )
+        return {id: json.loads(vector) for id, vector in filas}
 
     def asignar_tema(
         self, id: int, historia: int, puntaje: float | None, cuando: datetime
