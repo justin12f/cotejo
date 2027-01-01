@@ -1,9 +1,18 @@
 """Descarga de páginas con obscura, respetando robots.txt."""
 
+import string
 import subprocess
 from collections.abc import Callable
+from urllib.error import HTTPError
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
+from urllib.robotparser import RobotFileParser
+
+from cotejo.descubrir import AGENTE
 
 ESPERA_SEGUNDOS = 60
+ESPERA_PREVIA_SEGUNDOS = 20
+TAMANO_ROBOTS = 500 * 1024
 
 # Recibe una URL y devuelve el HTML de la página.
 Descargador = Callable[[str], str]
@@ -13,17 +22,80 @@ class ErrorDescarga(Exception):
     """La página no se pudo bajar."""
 
 
+# Reglas por servidor durante la vida del proceso; None: todo prohibido.
+_cache_robots: dict[tuple[str, str], RobotFileParser | None] = {}
+
+
+def _abrir(url: str):
+    peticion = Request(url, headers={"User-Agent": AGENTE})
+    return urlopen(peticion, timeout=ESPERA_PREVIA_SEGUNDOS)
+
+
+def _es_web(url: str) -> bool:
+    return url.lower().startswith(("http://", "https://"))
+
+
+def _robots(url: str) -> RobotFileParser | None:
+    """Reglas del servidor de `url`, o None si no se puede entrar."""
+    partes = urlsplit(url)
+    clave = (partes.scheme.lower(), partes.netloc.lower())
+    if clave in _cache_robots:
+        return _cache_robots[clave]
+
+    reglas = RobotFileParser()
+    try:
+        with _abrir(f"{clave[0]}://{clave[1]}/robots.txt") as respuesta:
+            texto = respuesta.read(TAMANO_ROBOTS).decode("utf-8-sig", "replace")
+        reglas.parse(texto.splitlines())
+    except HTTPError as error:
+        error.close()
+        if error.code == 404:
+            reglas.parse([])  # sin robots.txt todo está permitido
+        elif error.code in (401, 403):
+            reglas = None
+        else:
+            return None  # puede ser pasajero: no se guarda
+    except Exception:
+        return None
+
+    _cache_robots[clave] = reglas
+    return reglas
+
+
+def _comprobar(url: str) -> str:
+    """URL final de la página, si responde bien y robots.txt la permite.
+
+    obscura no informa el estado HTTP ni revisa robots.txt tras redirigir.
+    """
+    try:
+        # Solo se codifica lo que no es ASCII, como las tildes de una ruta.
+        with _abrir(quote(url, safe=string.punctuation)) as respuesta:
+            final = respuesta.geturl()
+        if not _es_web(final):
+            raise ErrorDescarga(f"{url}: redirige fuera de http: {final!r}")
+        reglas = _robots(final)
+        if reglas is None or not reglas.can_fetch(AGENTE, final):
+            raise ErrorDescarga(f"{final}: robots.txt no permite bajarla")
+    except ErrorDescarga:
+        raise
+    except Exception as error:
+        if isinstance(error, HTTPError):
+            error.close()
+        raise ErrorDescarga(f"{url}: no se pudo comprobar: {error}") from error
+    return final
+
+
 def obscura(url: str) -> str:
     """HTML de la página según `obscura fetch`.
 
     No se disfraza ni usa proxies: si el sitio bloquea, se respeta.
-    Limitaciones de obscura 0.3.0: no informa el estado HTTP (un 403 o un 404
-    llegan como una página normal) y solo consulta robots.txt para la URL
-    pedida, no para el destino de una redirección.
+    Antes se pide la página con urllib para descartar errores HTTP y revisar
+    robots.txt en la URL final, que es la que recibe obscura.
     """
     # También impide que una URL se tome como opción del comando.
-    if not url.lower().startswith(("http://", "https://")):
+    if not _es_web(url):
         raise ErrorDescarga(f"{url!r}: solo se admiten URL http y https")
+    url = _comprobar(url)
 
     comando = [
         "obscura", "fetch", "--obey-robots", "--dump", "html", "-q", url,
