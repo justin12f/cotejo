@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cotejo.almacen.base import Fila
+from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota
 
 ESQUEMA = """
@@ -19,7 +20,8 @@ CREATE TABLE IF NOT EXISTS notas (
     fecha_declarada TEXT,
     visto_en TEXT NOT NULL,
     hash TEXT NOT NULL,
-    vector TEXT
+    vector TEXT,
+    modelo TEXT
 );
 CREATE INDEX IF NOT EXISTS notas_url ON notas (url);
 CREATE INDEX IF NOT EXISTS notas_hash ON notas (hash);
@@ -50,7 +52,8 @@ def _utc(fecha: datetime) -> str:
 
 
 class AlmacenSQLite:
-    def __init__(self, ruta: str | Path):
+    def __init__(self, ruta: str | Path, modelo: str | None = None):
+        self._modelo = modelo or modelo_actual()
         self._db = sqlite3.connect(ruta)
         # lower() y LIKE de SQLite solo pliegan ASCII (no "Ú").
         self._db.create_function("plegar", 1, str.casefold, deterministic=True)
@@ -125,15 +128,17 @@ class AlmacenSQLite:
     def guardar_vector(self, id: int, vector: list[float]) -> None:
         with self._db:
             self._db.execute(
-                "UPDATE notas SET vector = ? WHERE id = ?", (json.dumps(vector), id)
+                "UPDATE notas SET vector = ?, modelo = ? WHERE id = ?",
+                (json.dumps(vector), self._modelo, id),
             )
 
     def vectores_recientes(self, dias: int) -> list[tuple[int, list[float]]]:
         desde = datetime.now(timezone.utc) - timedelta(days=dias)
         filas = self._db.execute(
             "SELECT id, vector FROM notas"
-            " WHERE vector IS NOT NULL AND visto_en >= ? ORDER BY visto_en, id",
-            (_utc(desde),),
+            " WHERE vector IS NOT NULL AND modelo = ? AND visto_en >= ?"
+            " ORDER BY visto_en, id",
+            (self._modelo, _utc(desde)),
         )
         return [(id, json.loads(vector)) for id, vector in filas]
 
@@ -156,15 +161,17 @@ class AlmacenSQLite:
     def buscar(self, texto: str) -> list[Fila]:
         buscado = texto.casefold()
         filas = self._db.execute(
-            "SELECT n.id, n.url, n.fuente, n.titulo, n.visto_en, e.original_id"
+            "SELECT n.id, n.url, n.fuente, n.titulo, n.visto_en,"
+            " e.original_id, e.tipo"
             " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
             " WHERE instr(plegar(n.titulo), ?) OR instr(plegar(n.texto), ?)"
             " ORDER BY n.visto_en, n.id",
             (buscado, buscado),
         )
         return [
-            Fila(id, url, fuente, titulo, datetime.fromisoformat(visto), original)
-            for id, url, fuente, titulo, visto, original in filas
+            Fila(id, url, fuente, titulo, datetime.fromisoformat(visto),
+                 original, tipo)
+            for id, url, fuente, titulo, visto, original, tipo in filas
         ]
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:

@@ -95,6 +95,8 @@ def test_fallo_de_descarga_lanza_error_fuente(monkeypatch, error):
 
     with pytest.raises(ErrorFuente, match="Ejemplo"):
         descubrir(FUENTE)
+    if isinstance(error, HTTPError):
+        error.close()  # si no, avisa al recogerlo
 
 
 def test_error_del_lector_de_rss_lanza_error_fuente(monkeypatch):

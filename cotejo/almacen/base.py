@@ -17,6 +17,7 @@ class Fila:
     titulo: str
     visto_en: datetime
     original_id: int | None  # None si no está enlazada a otra nota
+    tipo: str | None  # "copia" o "parecida"; None sin enlace
 
 
 class Almacen(Protocol):
@@ -36,10 +37,10 @@ class Almacen(Protocol):
         """Registra que una nota es copia o parecida a otra."""
 
     def guardar_vector(self, id: int, vector: list[float]) -> None:
-        """Guarda el vector de una nota; sin vector queda pendiente."""
+        """Guarda el vector y su modelo; sin vector queda pendiente."""
 
     def vectores_recientes(self, dias: int) -> list[tuple[int, list[float]]]:
-        """Vectores de las notas vistas en los últimos `dias` días."""
+        """Vectores del modelo actual de las notas vistas en los últimos `dias` días."""
 
     def marcar_visto(self, id: int, cuando: datetime) -> None:
         """Anota la última visita a la URL de la nota."""

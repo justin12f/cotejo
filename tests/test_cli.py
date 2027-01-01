@@ -1,9 +1,11 @@
 from datetime import datetime, timedelta, timezone
 
+import sys
+
 import pytest
 
 from cotejo import cli, descubrir
-from cotejo.almacen.sqlite import AlmacenSQLite
+from cotejo.almacen import abrir
 from cotejo.modelos import Nota
 
 AHORA = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -22,20 +24,25 @@ def nota(ruta, dias, titulo, hash):
     )
 
 
+@pytest.fixture(autouse=True)
+def sin_cotejo_db(monkeypatch):
+    monkeypatch.delenv("COTEJO_DB", raising=False)
+
+
 @pytest.fixture
-def db(tmp_path):
-    ruta = tmp_path / "prueba.db"
-    almacen = AlmacenSQLite(ruta)
+def db(destino):
+    almacen = abrir(destino)
     # Se guardan fuera de orden: manda visto_en.
     segunda = nota("b", 1, "Segunda", "h2")
     tercera = nota("c", 2, "Tercera \x1b[31mroja", "h1")
     primera = nota("a", 0, "Primera", "h1")
-    almacen.guardar(segunda)
+    id_segunda = almacen.guardar(segunda)
     id_tercera = almacen.guardar(tercera)
     id_primera = almacen.guardar(primera)
     almacen.enlazar(id_tercera, id_primera, "copia", 1.0)
+    almacen.enlazar(id_segunda, id_primera, "parecida", 0.95)
     almacen.cerrar()
-    return str(ruta)
+    return destino
 
 
 def test_historia_sale_en_orden_de_visto_en(db, capsys):
@@ -46,8 +53,9 @@ def test_historia_sale_en_orden_de_visto_en(db, capsys):
     for dato in ("2027-01-01 12:00 UTC", "Medio a", "https://ejemplo.mx/a"):
         assert dato in salida
     lineas = salida.splitlines()
-    assert "copia o parecida de #3" in next(x for x in lineas if "Tercera" in x)
-    assert salida.count("copia o parecida") == 1
+    assert "[copia de #3]" in next(x for x in lineas if "Tercera" in x)
+    assert "[parecida a #3]" in next(x for x in lineas if "Segunda" in x)
+    assert "[" not in next(x for x in lineas if "Primera" in x)
     assert "\x1b" not in salida  # el título viene de la web
 
 
@@ -56,7 +64,48 @@ def test_buscar(db, capsys):
 
     salida = capsys.readouterr().out
     assert "Segunda" in salida and "https://ejemplo.mx/b" in salida
+    assert "[parecida a #3]" in salida
     assert "Primera" not in salida
+
+
+def test_cotejo_db_elige_la_base(db, monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COTEJO_DB", db)
+
+    cli.main(["buscar", "segunda"])
+
+    assert "Segunda" in capsys.readouterr().out
+    assert not (tmp_path / "cotejo.db").exists()
+
+
+def test_db_gana_a_cotejo_db(db, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("COTEJO_DB", str(tmp_path / "otra.db"))
+
+    cli.main(["buscar", "segunda", "--db", db])
+
+    assert "Segunda" in capsys.readouterr().out
+    assert not (tmp_path / "otra.db").exists()
+
+
+def test_sqlite_no_necesita_psycopg(tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "psycopg", None)  # como si no estuviera
+    monkeypatch.delitem(sys.modules, "cotejo.almacen.postgres", raising=False)
+
+    cli.main(["buscar", "x", "--db", str(tmp_path / "s.db")])
+
+    assert capsys.readouterr().out == "Sin resultados.\n"
+
+
+def test_postgres_sin_psycopg_lo_explica(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    monkeypatch.delitem(sys.modules, "cotejo.almacen.postgres", raising=False)
+    monkeypatch.setenv("COTEJO_DB", "postgresql://localhost/cotejo")
+
+    with pytest.raises(SystemExit) as salida:
+        cli.main(["buscar", "x"])
+
+    assert salida.value.code == 2
+    assert "cotejo[postgres]" in capsys.readouterr().err
 
 
 def test_sin_resultados(db, capsys):

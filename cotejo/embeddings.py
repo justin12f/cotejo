@@ -19,10 +19,15 @@ Embeber = Callable[[str], list[float] | None]
 _abrir = build_opener(ProxyHandler({})).open
 
 
+def modelo_actual() -> str:
+    """El modelo con el que se calculan los vectores."""
+    return os.environ.get("COTEJO_MODELO") or MODELO
+
+
 def embeber(texto: str) -> list[float] | None:
     """Vector del texto; None si Ollama no responde o responde mal."""
     cuerpo = {
-        "model": os.environ.get("COTEJO_MODELO") or MODELO,
+        "model": modelo_actual(),
         "input": texto[:MAXIMO_CARACTERES],
     }
     peticion = Request(

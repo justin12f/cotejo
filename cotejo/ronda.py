@@ -100,8 +100,10 @@ def ronda(
             resumen.sin_cambios += 1
             return False
 
-        id = almacen.guardar(nota)
+        # El vector, antes de guardar: es lo lento, y una interrupción ahí no
+        # debe dejar la nota sin su enlace.
         vector = memo(nota.texto)
+        id = almacen.guardar(nota)
         if vector is None:
             resumen.sin_vector += 1
         else:

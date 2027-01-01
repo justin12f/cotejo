@@ -93,7 +93,7 @@ def errores(almacen):
 
 def enlaces(almacen):
     return almacen._db.execute(
-        "SELECT id, original_id, tipo FROM enlaces"
+        "SELECT id, original_id, tipo FROM enlaces ORDER BY id"
     ).fetchall()
 
 
@@ -230,6 +230,24 @@ def test_copia_y_parecida_se_enlazan(almacen, web):
         # Empate de coseno entre A y su copia: clasificar toma la más nueva.
         (almacen.id_ultima(C), almacen.id_ultima(B), "parecida"),
     ]
+
+
+def test_el_vector_se_calcula_antes_de_guardar(almacen, web):
+    web.publicar(UNA, A, B)
+    web.paginas[B] = web.paginas[A]  # copia: clasificar no pide su vector
+    llamadas = []
+
+    def embeber(texto):
+        llamadas.append(texto)
+        if len(llamadas) == 2:
+            raise KeyboardInterrupt  # interrumpen la ronda durante el cálculo
+        return [1.0, 0.0]
+
+    with pytest.raises(KeyboardInterrupt):
+        correr(almacen, web, fuentes=[UNA], embeber=embeber)
+
+    assert almacen.id_ultima(A) is not None
+    assert almacen.id_ultima(B) is None  # no queda una copia sin enlace
 
 
 def test_deja_de_llamar_a_ollama_tras_tres_fallos(almacen, web):

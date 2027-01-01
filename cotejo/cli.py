@@ -1,10 +1,11 @@
 """Comandos `cotejo ronda`, `cotejo buscar` y `cotejo historia`."""
 
 import argparse
+import os
 from datetime import timezone
 
+from cotejo.almacen import abrir
 from cotejo.almacen.base import Fila
-from cotejo.almacen.sqlite import AlmacenSQLite
 from cotejo.descargar import obscura
 from cotejo.embeddings import embeber
 from cotejo.fuentes import leer_fuentes
@@ -20,8 +21,9 @@ def _natural(texto: str) -> int:
 
 def _argumentos() -> argparse.ArgumentParser:
     comun = argparse.ArgumentParser(add_help=False)
-    comun.add_argument("--db", default="cotejo.db", metavar="RUTA",
-                       help="base de datos (por omisión: %(default)s)")
+    comun.add_argument("--db", metavar="RUTA",
+                       help="archivo SQLite o DSN postgresql:// (por omisión:"
+                       " la variable COTEJO_DB o cotejo.db)")
 
     parser = argparse.ArgumentParser(
         prog="cotejo", description="Archivo de noticias de medios mexicanos."
@@ -48,13 +50,13 @@ def _legible(texto: str) -> str:
     return "".join(c for c in " ".join(texto.split()) if c.isprintable())
 
 
-def _linea(fila: Fila, con_enlaces: bool) -> str:
+def _linea(fila: Fila) -> str:
     visto = fila.visto_en.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    partes = [visto, _legible(fila.fuente), _legible(fila.titulo), _legible(fila.url)]
-    if con_enlaces:
-        partes.insert(0, f"#{fila.id}")
-        if fila.original_id is not None:
-            partes.append(f"[copia o parecida de #{fila.original_id}]")
+    partes = [f"#{fila.id}", visto, _legible(fila.fuente), _legible(fila.titulo),
+              _legible(fila.url)]
+    if fila.original_id is not None:
+        relacion = "copia de" if fila.tipo == "copia" else "parecida a"
+        partes.append(f"[{relacion} #{fila.original_id}]")
     return " | ".join(partes)
 
 
@@ -83,7 +85,12 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(f"no se pudo leer {args.fuentes}: {error}")
 
-    almacen = AlmacenSQLite(args.db)
+    try:
+        almacen = abrir(args.db or os.environ.get("COTEJO_DB") or "cotejo.db")
+    except ModuleNotFoundError as error:
+        if error.name != "psycopg":
+            raise
+        parser.error("para usar Postgres instala el extra: cotejo[postgres]")
     try:
         if args.comando == "ronda":
             descargadores = {"obscura": obscura}
@@ -93,7 +100,7 @@ def main(argv: list[str] | None = None) -> None:
             return
         filas = almacen.buscar(args.texto)
         for fila in filas:
-            print(_linea(fila, args.comando == "historia"))
+            print(_linea(fila))
         if not filas:
             print("Sin resultados.")
     finally:

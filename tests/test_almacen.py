@@ -1,7 +1,10 @@
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 
+from cotejo.almacen import abrir
 from cotejo.almacen.base import Fila
 from cotejo.almacen.sqlite import AlmacenSQLite
 from cotejo.modelos import Nota
@@ -22,6 +25,15 @@ def nota(url="https://ejemplo.mx/a", texto="Texto de la nota", hash="h1", **camb
     )
     datos.update(cambios)
     return Nota(**datos)
+
+
+@contextmanager
+def abierto(destino, **opciones):
+    alm = abrir(destino, **opciones)
+    try:
+        yield alm
+    finally:
+        alm.cerrar()
 
 
 def test_guardar_dos_veces_no_duplica(almacen):
@@ -88,7 +100,19 @@ def test_enlazar_se_refleja_en_la_fila(almacen):
 
     filas = almacen.buscar("nota")
 
-    assert [(f.id, f.original_id) for f in filas] == [(original, None), (copia, original)]
+    assert [(f.id, f.original_id, f.tipo) for f in filas] == [
+        (original, None, None),
+        (copia, original, "copia"),
+    ]
+
+
+def test_enlazar_de_nuevo_sustituye_el_enlace(almacen):
+    original = almacen.guardar(nota())
+    otra = almacen.guardar(nota(url="https://ejemplo.mx/b"))
+    almacen.enlazar(otra, original, "copia", 1.0)
+    almacen.enlazar(otra, original, "parecida", 0.95)
+
+    assert [f.tipo for f in almacen.buscar("nota")] == [None, "parecida"]
 
 
 def test_buscar_ordena_por_visto_en_no_por_fecha_declarada(almacen):
@@ -112,7 +136,7 @@ def test_buscar_ordena_por_visto_en_no_por_fecha_declarada(almacen):
 def test_buscar_en_titulo_o_texto_sin_importar_mayusculas(almacen):
     ident = almacen.guardar(nota(titulo="Economía ÚLTIMA", texto="Sube el PESO"))
     esperada = Fila(
-        ident, "https://ejemplo.mx/a", "Medio de prueba", "Economía ÚLTIMA", AHORA, None
+        ident, "https://ejemplo.mx/a", "Medio de prueba", "Economía ÚLTIMA", AHORA, None, None
     )
 
     assert almacen.buscar("última") == [esperada]
@@ -191,3 +215,59 @@ def test_id_ultima_es_el_de_la_version_mas_nueva(almacen):
     almacen.guardar(nota(url="https://ejemplo.mx/b"))
 
     assert almacen.id_ultima("https://ejemplo.mx/a") == ultima
+
+
+def test_vectores_recientes_solo_los_del_modelo_actual(destino, monkeypatch):
+    monkeypatch.delenv("COTEJO_MODELO", raising=False)
+    ahora = datetime.now(timezone.utc)
+    with abierto(destino, modelo="otro") as alm:
+        ajena = alm.guardar(nota(visto_en=ahora))
+        alm.guardar_vector(ajena, [1.0, 0.0, 0.0])
+    with abierto(destino) as alm:  # por omisión, el de embeddings.py
+        propia = alm.guardar(nota(url="https://ejemplo.mx/b", visto_en=ahora))
+        alm.guardar_vector(propia, [0.0, 1.0])
+
+        assert alm.vectores_recientes(3) == [(propia, [0.0, 1.0])]
+    with abierto(destino, modelo="bge-m3") as alm:
+        assert alm.vectores_recientes(3) == [(propia, [0.0, 1.0])]
+    monkeypatch.setenv("COTEJO_MODELO", "otro")
+    with abierto(destino) as alm:
+        assert alm.vectores_recientes(3) == [(ajena, [1.0, 0.0, 0.0])]
+
+
+def test_guardar_a_la_vez_no_duplica(destino):
+    hilos = 8
+    urls = [f"https://ejemplo.mx/{i}" for i in range(10)]
+    salida = Barrier(hilos, timeout=30)
+
+    def guardar(_):
+        with abierto(destino) as alm:  # también crean el esquema a la vez
+            ids = []
+            for url in urls:
+                salida.wait()
+                ids.append(alm.guardar(nota(url=url)))
+            return ids
+
+    with ThreadPoolExecutor(hilos) as grupo:
+        resultados = list(grupo.map(guardar, range(hilos)))
+
+    assert all(r == resultados[0] for r in resultados)
+    with abierto(destino) as alm:
+        assert [len(alm.versiones(url)) for url in urls] == [1] * len(urls)
+
+
+def test_las_fechas_vuelven_en_utc(almacen):
+    local = AHORA.astimezone(timezone(timedelta(hours=-6)))
+    almacen.guardar(nota(visto_en=local))
+
+    [version] = almacen.versiones(nota().url)
+    [fila] = almacen.buscar("nota")
+
+    assert version.visto_en.utcoffset() == fila.visto_en.utcoffset() == timedelta(0)
+    assert version.visto_en == fila.visto_en == AHORA
+
+
+def test_buscar_pliega_como_casefold(almacen):
+    almacen.guardar(nota(titulo="STRASSE"))
+
+    assert len(almacen.buscar("straße")) == 1
