@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from cotejo.almacen.base import Almacen
 from cotejo.deduplicar import clasificar
-from cotejo.descargar import Descargador
+from cotejo.descargar import Descargador, ErrorDescarga
 from cotejo.descubrir import descubrir
 from cotejo.embeddings import Embeber, recordar
 from cotejo.limpiar import limpiar
@@ -16,6 +16,7 @@ from cotejo.modelos import Fuente
 
 PAUSA_SEGUNDOS = 2
 FALLOS_OLLAMA = 3
+RECHAZOS_403 = 3
 
 
 @dataclass
@@ -55,6 +56,8 @@ def ronda(
     inicio = time.monotonic()
     resumen = Resumen()
     sitios: set[str] = set()
+    cerrados: set[str] = set()  # sitios a los que no se les pide más
+    rechazos: dict[str, int] = {}  # 403 seguidos por sitio
     fallos_seguidos = 0
 
     def anotar_error(fuente: str, mensaje: str) -> None:
@@ -124,12 +127,30 @@ def ronda(
                 resumen.nuevas += 1
         return True
 
+    def bloqueo(fuente: str, sitio: str, estado: int | None) -> None:
+        """Un bloqueo se respeta: 429 a la primera; 403 si se repite."""
+        if estado == 403:
+            rechazos[sitio] = rechazos.get(sitio, 0) + 1
+        if estado == 429 or rechazos.get(sitio, 0) >= RECHAZOS_403:
+            cerrados.add(sitio)
+            anotar_error(
+                fuente,
+                f"{sitio} respondió {estado}: no se le pide más en esta ronda",
+            )
+
     def intentar(url: str, fuente: Fuente, descargar: Descargador) -> bool:
+        sitio = urlsplit(url).netloc.lower()
+        if sitio in cerrados:
+            return False
         try:
-            return capturar(url, fuente, descargar)
+            guardada = capturar(url, fuente, descargar)
         except Exception as error:  # una nota rara no detiene la ronda
             anotar_error(fuente.nombre, f"{url}: {error!r}")
+            if isinstance(error, ErrorDescarga):
+                bloqueo(fuente.nombre, sitio, error.estado)
             return False
+        rechazos.pop(sitio, None)
+        return guardada
 
     # Se decide antes de empezar, para no revisitar lo recién guardado.
     revisitas: dict[str, list[str]] = {}

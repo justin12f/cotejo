@@ -319,3 +319,13 @@ def test_un_fallo_pasajero_de_robots_no_queda_en_cache(red, ejecutar):
     del red.errores[ROBOTS]
 
     assert obscura(URL) == HTML
+
+
+@pytest.mark.parametrize("codigo", [403, 429])
+def test_el_error_conserva_el_estado_http(red, ejecutar, codigo):
+    red.errores[URL] = estado_http(URL, codigo)
+
+    with pytest.raises(ErrorDescarga) as error:
+        obscura(URL)
+
+    assert error.value.estado == codigo

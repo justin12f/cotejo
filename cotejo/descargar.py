@@ -19,7 +19,11 @@ Descargador = Callable[[str], str]
 
 
 class ErrorDescarga(Exception):
-    """La página no se pudo bajar."""
+    """La página no se pudo bajar. `estado`: el HTTP, si el sitio respondió."""
+
+    def __init__(self, mensaje: str, estado: int | None = None):
+        super().__init__(mensaje)
+        self.estado = estado
 
 
 # Reglas por servidor durante la vida del proceso; None: todo prohibido.
@@ -85,9 +89,13 @@ def _comprobar(url: str) -> str:
     except ErrorDescarga:
         raise
     except Exception as error:
+        estado = None
         if isinstance(error, HTTPError):
+            estado = error.code
             error.close()
-        raise ErrorDescarga(f"{url}: no se pudo comprobar: {error}") from error
+        raise ErrorDescarga(
+            f"{url}: no se pudo comprobar: {error}", estado
+        ) from error
     return final
 
 

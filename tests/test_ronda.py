@@ -298,3 +298,44 @@ def test_pausa_entre_peticiones_al_mismo_sitio(almacen, web):
         PAUSA_SEGUNDOS, A, PAUSA_SEGUNDOS, B, "https://otro.mx/x",
     ]
     assert PAUSA_SEGUNDOS == 2
+
+
+def muchas(fuente, n):
+    base = fuente.rss.removesuffix("feed")
+    return [f"{base}n{i}" for i in range(n)]
+
+
+def test_un_429_corta_las_peticiones_a_ese_sitio(almacen, web):
+    urls = muchas(UNA, 5)
+    web.publicar(UNA, *urls)
+    web.publicar(DOS, C)
+    web.paginas[urls[1]] = ErrorDescarga("demasiadas", estado=429)
+
+    resumen = correr(almacen, web)
+
+    assert web.pedidas == [urls[0], urls[1], C]
+    assert (resumen.nuevas, resumen.errores) == (2, 2)  # la nota y el aviso
+    assert any("429" in m and "no se le pide más" in m for _, m in errores(almacen))
+
+
+def test_tres_403_seguidos_cortan_las_peticiones_a_ese_sitio(almacen, web):
+    urls = muchas(UNA, 6)
+    web.publicar(UNA, *urls)
+    for url in urls:
+        web.paginas[url] = ErrorDescarga("prohibido", estado=403)
+
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert web.pedidas == urls[:3]
+    assert resumen.errores == 4
+
+
+def test_los_403_deben_ser_seguidos(almacen, web):
+    urls = muchas(UNA, 6)
+    web.publicar(UNA, *urls)
+    for url in urls[0], urls[1], urls[3], urls[4]:
+        web.paginas[url] = ErrorDescarga("prohibido", estado=403)
+
+    correr(almacen, web, fuentes=[UNA])
+
+    assert web.pedidas == urls
