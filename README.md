@@ -10,7 +10,7 @@ web, API ni análisis de afirmaciones.
 
 Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio
-durante la ronda.
+durante la ronda. El detalle está en [Trato con los sitios](#trato-con-los-sitios).
 
 ## Instalación
 
@@ -64,14 +64,18 @@ cotejo historia huachicol    # la cronología, con copias y parecidas
 - Ejecuta `ronda` desde la carpeta del proyecto o indica `--fuentes RUTA`.
 - La base es `cotejo.db` en la carpeta actual; cámbiala con la variable
   `COTEJO_DB`. Usa siempre la misma: una ruta equivocada crea una base vacía.
-- `historia` hoy muestra lo mismo que `buscar`: coincidencias literales en
-  título y texto (sin distinguir mayúsculas, pero sí acentos), de la más antigua
-  a la más nueva según cuándo la vimos. No sabe si una nota trata del caso o
-  solo lo menciona.
+- `buscar` da las notas que contienen el texto en el título o el cuerpo
+  (coincidencia literal: no distingue mayúsculas, pero sí acentos), de la más
+  antigua a la más nueva según cuándo la vimos.
+- `historia` busca igual y añade todas las versiones de cada nota que coincide,
+  también las que ya no contienen el texto. Si hay más de una, las rotula
+  «versión N de #id», con el id de la primera. Dice que el texto cambió, no qué
+  cambió. Ninguno de los dos sabe si una nota trata del caso o solo lo menciona.
 - Una ronda vuelve a visitar las notas vistas hace menos de 48 horas que llevan
   6 o más sin visita, y guarda una versión nueva si el texto cambió. No hay
   programador: las rondas las lanzas tú (cron, systemd).
-- Los errores de captura quedan en la tabla `errores`:
+- Los errores de captura, incluidos los fallos del extractor de texto, quedan en
+  la tabla `errores`:
   `sqlite3 cotejo.db 'SELECT cuando, fuente, mensaje FROM errores'`.
 
 ### «Copia» y «parecida»
@@ -85,6 +89,30 @@ cotejo historia huachicol    # la cronología, con copias y parecidas
 
 Solo se comparan los primeros 8000 caracteres. El umbral se revisó con 20 pares
 etiquetados por un agente de IA, **no por una persona**.
+
+### Qué no se guarda como nota ni como versión
+
+Si el sitio responde con un error HTTP, o redirige a otra página (la portada, por
+ejemplo), no se archiva nada y queda un error. Se acepta una redirección que solo
+cambie `http` por `https`, el subdominio, la `/` final o los parámetros de
+rastreo. Por eso un medio que cambie la dirección de una nota, o cuyo RSS use
+enlaces cortos, aparece en `errores` y no en el archivo.
+
+Lo que esto **no** detecta es un bloqueo, un captcha o un aviso servido con estado
+200 en la dirección de la nota: si trae 200 caracteres o más, se guarda como si
+fuera el texto. Revisa la versión antes de afirmar que un medio cambió algo.
+
+### Trato con los sitios
+
+- Antes de pedir un RSS o una nota consulta el `robots.txt` del servidor, una vez
+  por ronda. Si no puede leerlo (salvo un 404), no pide nada.
+- Entre el final de una petición a un servidor y la siguiente espera 2 segundos, o
+  lo que pida `Crawl-delay` si es más, sin tope. Una redirección se sigue sin
+  pausa, y el `robots.txt` de su destino se consulta después.
+- Cada nota son dos peticiones de la página: una comprobación y la de Obscura.
+- Obscura es un navegador: al abrir la página pide **por su cuenta**, seguidos y
+  sin consultar `robots.txt`, sus guiones, estilos, imágenes y marcos, también a
+  servidores de terceros. Todo va identificado como `cotejo/0.1`.
 
 ## Postgres (opcional)
 
@@ -120,7 +148,8 @@ pip install '.[dev]'
 pytest
 ```
 
-No tocan la red. Las de Postgres se saltan salvo que des una base **desechable**
+No salen a internet. Las que usan Obscura lo prueban contra un servidor en
+`127.0.0.1` y se saltan si no está instalado. Las de Postgres se saltan salvo que des una base **desechable**
 con un usuario que pueda crear la extensión `vector`:
 
 ```sh
@@ -132,6 +161,11 @@ COTEJO_TEST_PG='postgresql://usuario:contraseña@localhost/pruebas' pytest
 
 1 de enero de 2027, Intel Core Ultra 7 255H (16 hilos), 30 GB de RAM, Ubuntu,
 Obscura 0.3.0, bge-m3 en la GPU integrada. Dos rondas con `--limite 20`.
+
+Estas cifras, y las de los medios, son **anteriores** a tres cambios: pausar entre
+todas las peticiones, consultar `robots.txt` para los RSS y usar `obscura mcp` en
+vez de `obscura fetch`. No se han vuelto a medir. Cada nota tardará al menos unos
+segundos más, y algún medio puede dejar de aparecer.
 
 | | Ronda 1 | Ronda 2 |
 |---|---|---|
@@ -183,13 +217,14 @@ notas de **dos** medios (MCCI y Expansión Política), varias solo de pasada.
 
 - Solo ve lo que está en el RSS cuando corres la ronda.
 - Un medio puede bloquear o limitar; Cotejo no lo esquiva y esa nota falta.
-- Entre notas de un mismo sitio espera 2 segundos, pero cada nota son dos
-  peticiones de la página (comprobación y descarga). Algún sitio lo considera
-  demasiado.
+- Dos peticiones por nota, aun con pausa, le parecen demasiado a algún sitio.
 - La limpieza es automática: puede perder partes (contenido incrustado, tablas) o
   dejar restos del sitio. Un muro de pago con algo de texto se guarda tal cual.
-- La fecha fiable es cuándo la vimos. La que declara el medio se guarda aparte y,
-  si viene sin zona horaria, se toma como UTC.
+- La fecha fiable es cuándo la vimos. La declarada se guarda aparte: en UTC si
+  trae hora (sin zona, se toma como hora del centro de México) y solo como día si
+  no la trae; una medianoche sin zona cuenta como día sin hora. Una fecha marcada
+  como de modificación no se usa. Si la página no marca ninguna, puede salir de su
+  dirección o de una fecha suelta en el cuerpo, y no ser la de publicación.
 - El archivo demuestra lo que Cotejo vio, no que sea cierto ni quién lo publicó
   primero.
 - El texto de las notas es de sus autores. Se guarda para consulta local: no
