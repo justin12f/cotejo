@@ -12,7 +12,7 @@ from cotejo.almacen import abrir
 from cotejo.almacen.sqlite import AlmacenSQLite
 from cotejo.modelos import Nota
 from cotejo.sello import (
-    SinPrueba, camino, comprobar, hoja, leer_prueba, prueba, raiz, sellar, verificar,
+    CadenaRota, SinPrueba, camino, comprobar, hoja, leer_prueba, prueba, raiz, sellar, verificar,
 )
 
 AHORA = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -162,10 +162,10 @@ def test_misma_hoja_guardada_y_al_reabrir(destino, declarada):
 
 def test_sellar_encadena_lotes_y_no_repite(almacen):
     a, b, c = llenar(almacen, "a", "b", "c")
-    uno = sellar(almacen)
-    assert sellar(almacen) is None
+    uno = sellar(almacen).lote
+    assert sellar(almacen).lote is None
     [d] = llenar(almacen, "d")
-    dos = sellar(almacen)
+    dos = sellar(almacen).lote
 
     assert almacen.lotes() == [uno, dos]
     assert (uno.lote, uno.anterior, uno.hojas) == (1, None, 3)
@@ -181,7 +181,7 @@ def test_sellar_encadena_lotes_y_no_repite(almacen):
 
 
 def test_sellar_sin_notas(almacen):
-    assert sellar(almacen) is None
+    assert sellar(almacen).lote is None
     revision = verificar(almacen)
     assert revision.integro and revision.ultimo is None
 
@@ -210,7 +210,7 @@ def test_dos_sellando_a_la_vez_no_repiten_hojas(destino):
         otro = abrir(destino)
         try:
             salida.wait()
-            return sellar(otro)
+            return sellar(otro).lote
         finally:
             otro.cerrar()
 
@@ -244,7 +244,7 @@ def test_una_base_de_la_capa_2_sigue_abriendo(destino):
     almacen.cerrar()
 
     almacen = abrir(destino)
-    assert sellar(almacen).hojas == 1
+    assert sellar(almacen).lote.hojas == 1
     almacen.cerrar()
 
 
@@ -254,7 +254,7 @@ def test_una_nota_nueva_no_hereda_el_id_de_una_sellada_y_borrada(almacen):
     a_mano(almacen, f"DELETE FROM notas WHERE id = {b}")
     [c] = llenar(almacen, "c")
     assert c > b
-    assert sellar(almacen).hojas == 1
+    assert sellar(almacen).lote.hojas == 1
     assert verificar(almacen).borradas == [b]
 
 
@@ -377,6 +377,96 @@ def test_un_lote_que_falta_se_nombra(almacen):
     assert any("lote 2" in fallo for _, fallo in verificar(almacen).fallos)
 
 
+def rehacer_desde(almacen, lote):
+    """Lo que puede hacer quien controla la base, sin dejar rastro en ella."""
+    a_mano(almacen, f"DELETE FROM hojas WHERE lote >= {lote}",
+           f"DELETE FROM lotes WHERE lote >= {lote}")
+    sellar(almacen)
+
+
+@pytest.mark.parametrize("desde", [1, 2, 3])
+def test_limite_rehacer_desde_un_lote_solo_lo_delata_un_hash_de_fuera(almacen, desde):
+    ids, hashes = [], []
+    for ruta in "abc":
+        ids += llenar(almacen, ruta)
+        hashes.append(sellar(almacen).lote.hash)
+    a_mano(almacen, f"UPDATE notas SET titulo = 'x' WHERE id = {ids[desde - 1]}")
+    assert not verificar(almacen).integro
+
+    rehacer_desde(almacen, desde)
+
+    revision = verificar(almacen)
+    assert revision.integro  # el límite: por dentro no se nota
+    assert [revision.lote_con(h) for h in hashes] == [
+        n if n < desde else None for n in (1, 2, 3)
+    ]
+
+
+def test_un_hash_solo_se_confirma_en_una_cadena_intacta(almacen):
+    hashes = []
+    for ruta in "ab":
+        llenar(almacen, ruta)
+        hashes.append(sellar(almacen).lote.hash)
+    assert [verificar(almacen).lote_con(h) for h in hashes] == [1, 2]
+    assert verificar(almacen).lote_con(CERO) is None
+    a_mano(almacen, f"UPDATE lotes SET raiz = '{CERO}' WHERE lote = 2")
+    assert verificar(almacen).lote_con(hashes[0]) is None
+
+
+@pytest.mark.parametrize("orden", [
+    "DELETE FROM lotes WHERE lote = 2", "DELETE FROM lotes",
+    f"UPDATE lotes SET hash = '{CERO}' WHERE lote = 1",
+    "DELETE FROM hojas WHERE lote = 1",
+])
+@pytest.mark.parametrize("hay_nuevas", [True, False])
+def test_no_se_alarga_una_cadena_rota(almacen, orden, hay_nuevas):
+    for ruta in "ab":
+        llenar(almacen, ruta)
+        sellar(almacen)
+    if hay_nuevas:
+        llenar(almacen, "c")
+    a_mano(almacen, orden)
+    antes = almacen.lotes(), list(almacen.hojas())
+
+    with pytest.raises(CadenaRota, match="lote"):
+        sellar(almacen)
+
+    assert (almacen.lotes(), list(almacen.hojas())) == antes
+
+
+def test_borrar_una_nota_no_impide_seguir_sellando(almacen):
+    a, _ = llenar(almacen, "a", "b")
+    sellar(almacen)
+    a_mano(almacen, f"DELETE FROM notas WHERE id = {a}")
+    llenar(almacen, "c")
+    assert sellar(almacen).lote.lote == 2
+
+
+FUERA_DE_RANGO = ["infinity", "-infinity", "20000-01-01 00:00:00+00",
+                  "0044-01-01 00:00:00+00 BC", "0001-01-01 00:00:00+00"]
+
+
+@pytest.mark.parametrize("fecha", FUERA_DE_RANGO)
+def test_un_visto_en_fuera_de_rango_no_tumba_nada(almacen, fecha):
+    a, _ = llenar(almacen, "a", "b")
+    sellar(almacen)
+    a_mano(almacen, f"UPDATE notas SET visto_en = '{fecha}' WHERE id = {a}")
+    assert verificar(almacen).alteradas == [a]
+    with pytest.raises(SinPrueba, match=f"#{a} .*alterada"):
+        prueba(almacen, a)
+
+
+@pytest.mark.parametrize("fecha", FUERA_DE_RANGO[:4])
+def test_sellar_dice_que_notas_no_pudo_leer(almacen, fecha):
+    a, b = llenar(almacen, "a", "b")
+    a_mano(almacen, f"UPDATE notas SET visto_en = '{fecha}' WHERE id = {a}")
+    sellado = sellar(almacen)
+    assert sellado.ilegibles == [a]
+    assert [h.id for h in almacen.hojas()] == [b]
+    assert sellar(almacen).ilegibles == [a]
+    assert verificar(almacen).sin_sellar == 1
+
+
 # --- La prueba
 
 
@@ -384,7 +474,7 @@ def test_un_lote_que_falta_se_nombra(almacen):
 def test_cada_nota_tiene_su_prueba(tmp_path, n):
     almacen = AlmacenSQLite(tmp_path / "s.db")
     ids = llenar(almacen, *map(str, range(n)))
-    lote = sellar(almacen)
+    lote = sellar(almacen).lote
     for id in ids:
         datos = json.loads(json.dumps(prueba(almacen, id)))
         assert comprobar(datos)
@@ -499,3 +589,40 @@ def test_un_archivo_mal_formado_da_un_error_claro(tmp_path, contenido):
     archivo.write_bytes(contenido)
     with pytest.raises(ValueError):
         leer_prueba(archivo)
+
+
+def fabricar(nota=None, lote=None):
+    """Una prueba coherente de una sola hoja, con los datos que se quieran."""
+    datos = sello._datos(globals()["nota"]()) | (nota or {})
+    lote = {
+        "lote": 1, "anterior": None, "raiz": sello._hoja(datos).hex(), "hojas": 1,
+        "sellado_en": "2027-01-01T12:00:00.000000+00:00",
+    } | (lote or {})
+    return {
+        "formato": sello.FORMATO, "alcance": sello.ALCANCE, "nota": datos,
+        "posicion": 0, "camino": [], "lote": lote | {"hash": sello._hash_lote(lote)},
+    }
+
+
+@pytest.mark.parametrize("declarada", [
+    None, "2026-12-31", "2026-12-31T08:30:00", "2026-12-31T14:00:00.000000+00:00",
+])
+def test_fechas_canonicas(declarada):
+    assert comprobar(fabricar({"fecha_declarada": declarada}))
+
+
+@pytest.mark.parametrize("mala", [
+    "", "ayer", "2026-12-31T14:00:00+00:00", "2026-12-31T14:00:00.000000Z",
+    "2026-12-31T08:00:00.000000-06:00", "20261231", "2026-12-31 14:00:00",
+    "0001-01-01T00:00:00.000000+14:00",
+])
+def test_una_fecha_escrita_de_otro_modo_invalida(mala):
+    assert not comprobar(fabricar({"fecha_declarada": mala}))
+    assert not comprobar(fabricar({"visto_en": mala}))
+    assert not comprobar(fabricar(lote={"sellado_en": mala}))
+
+
+def test_visto_en_y_sellado_en_llevan_hora_y_zona():
+    for corta in ("2026-12-31", "2026-12-31T08:30:00"):
+        assert not comprobar(fabricar({"visto_en": corta}))
+        assert not comprobar(fabricar(lote={"sellado_en": corta}))

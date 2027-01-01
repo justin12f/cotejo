@@ -315,11 +315,105 @@ def test_verificar_dice_que_notas_cambiaron(db, capsys):
     assert "Sin cambios" not in salida
 
 
-def test_verificar_sin_nada_sellado(db, capsys):
-    cli.main(["verificar", "--db", db])
+def falla(argumentos):
+    with pytest.raises(SystemExit) as fin:
+        cli.main(argumentos)
+    return fin.value.code
+
+
+def test_verificar_sin_nada_sellado_falla_y_avisa(db, capsys):
+    assert falla(["verificar", "--db", db]) == 1
 
     salida = capsys.readouterr().out
     assert "Nada sellado" in salida and "Sin sellar: 3" in salida
+    assert "si ya habías sellado, borraron los lotes o esta no es la base" in salida
+
+
+def test_borrar_todos_los_lotes_no_pasa_por_bueno(db, capsys):
+    cli.main(["sellar", "--db", db])
+    almacen = abrir(db)
+    for orden in ("DELETE FROM hojas", "DELETE FROM lotes",
+                  "UPDATE notas SET titulo = 'x' WHERE id = 2"):
+        almacen._db.execute(orden)
+    almacen._db.commit()
+    almacen.cerrar()
+
+    assert falla(["verificar", "--db", db]) == 1
+    assert "borraron los lotes" in capsys.readouterr().out
+
+
+def test_verificar_no_crea_la_base(tmp_path, capsys):
+    ruta = tmp_path / "no.db"
+    assert falla(["verificar", "--db", str(ruta)]) == 1
+    assert "no existe" in capsys.readouterr().err
+    assert not ruta.exists()
+
+
+def test_verificar_avisa_siempre_de_lo_que_no_ve(db, capsys):
+    cli.main(["sellar", "--db", db])
+    capsys.readouterr()
+    cli.main(["verificar", "--db", db])
+    salida = capsys.readouterr().out
+    assert "desde cualquiera de ellos, aunque sea solo el último" in salida
+    assert "--hash" in salida
+
+
+def test_verificar_un_hash_publicado(db, capsys):
+    cli.main(["sellar", "--db", db])
+    salida = capsys.readouterr().out
+    hash = salida.split()[-1]
+    assert "el hash de su propio lote" in salida
+
+    cli.main(["verificar", "--hash", hash.upper(), "--db", db])
+    assert "es el del lote 1" in capsys.readouterr().out
+
+    assert falla(["verificar", "--hash", "0" * 64, "--db", db]) == 1
+    assert "no es el de ningún lote" in capsys.readouterr().out
+
+    almacen = abrir(db)
+    almacen._db.execute("UPDATE lotes SET raiz = 'x'")
+    almacen._db.commit()
+    almacen.cerrar()
+    assert falla(["verificar", "--hash", hash, "--db", db]) == 1
+    salida = capsys.readouterr().out
+    assert "no se puede confirmar" in salida and "es el del lote" not in salida
+
+
+def test_un_hash_mal_escrito_es_un_error_de_uso(capsys):
+    assert falla(["verificar", "--hash", "abc"]) == 2
+
+
+def test_la_ayuda_de_verificar_dice_que_se_sella(capsys):
+    assert falla(["verificar", "--help"]) == 0
+    ayuda = " ".join(capsys.readouterr().out.split())
+    for campo in ("dirección", "medio", "título", "texto", "fecha declarada",
+                  "cuándo se vio", "El autor no se sella"):
+        assert campo in ayuda
+
+
+def test_sellar_sobre_una_cadena_rota_lo_explica(db, capsys):
+    cli.main(["sellar", "--db", db])
+    almacen = abrir(db)
+    almacen._db.execute("DELETE FROM lotes")
+    almacen._db.commit()
+    almacen.cerrar()
+    capsys.readouterr()
+
+    assert falla(["sellar", "--db", db]) == 1
+    captura = capsys.readouterr()
+    assert "No se selló" in captura.err and "lote 1" in captura.err
+
+
+def test_sellar_nombra_las_notas_ilegibles(db, capsys):
+    almacen = abrir(db)
+    almacen._db.execute("UPDATE notas SET fecha_declarada = 'x' WHERE id = 2")
+    almacen._db.commit()
+    almacen.cerrar()
+
+    cli.main(["sellar", "--db", db])
+
+    salida = capsys.readouterr().out
+    assert "Selladas: 2" in salida and "Nota #2: no se puede leer" in salida
 
 
 def test_prueba_de_una_nota_sin_sellar(db, capsys):

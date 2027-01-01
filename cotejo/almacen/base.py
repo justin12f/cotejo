@@ -131,7 +131,7 @@ class Almacen(Protocol):
         """Transacción en la que todas las lecturas ven el mismo momento."""
 
     def nota(self, id: int) -> Nota | None:
-        """Una nota; ValueError si alguien le puso una fecha que no lo es."""
+        """Una nota; ValueError si alguna de sus fechas no se puede leer."""
 
     def notas(self, selladas: bool) -> Iterator[tuple[int, Nota | None]]:
         """Notas ya selladas, o por sellar, por id; None si no se puede leer.

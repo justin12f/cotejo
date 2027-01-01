@@ -2,20 +2,22 @@
 
 Cada nota es una hoja y cada lote lleva el hash del anterior. Así se nota si
 alguien cambia lo sellado, pero la cadena vive en la misma base: quien la
-controle puede rehacerla entera o quitarle los últimos lotes. Contra eso solo
-sirve publicar fuera el hash de un lote, y eso se hace a mano.
+controle puede cambiar una nota y rehacer los lotes desde el suyo, aunque sea
+solo el último, o quitar los últimos. Por dentro no se nota. Contra eso solo
+sirve publicar fuera el hash de un lote, que cubre ese lote y los anteriores, y
+eso se hace a mano.
 """
 
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from cotejo.almacen.base import Almacen, Hoja, Lote
-from cotejo.modelos import Nota
+from cotejo.modelos import Nota, leer_fecha_declarada
 
 FORMATO = "cotejo-prueba-1"
 ALCANCE = (
@@ -34,21 +36,47 @@ class SinPrueba(Exception):
     """No se puede dar la prueba de una nota; el mensaje dice por qué."""
 
 
+class CadenaRota(Exception):
+    """No se sella sobre lotes alterados; el mensaje dice qué les pasa."""
+
+
+@dataclass
+class Sellado:
+    """Qué hizo `sellar`."""
+
+    lote: Lote | None  # None si no había nada que sellar
+    ilegibles: list[int]  # ids de notas que no se pudieron leer: sin sellar
+
+
 @dataclass
 class Verificacion:
     """Qué se encontró al recalcular todo lo sellado."""
 
-    lotes: int
+    hashes: list[str]  # de los lotes, del primero al último
     notas: int  # selladas
     sin_sellar: int
     alteradas: list[int]  # ids de notas
     borradas: list[int]
     fallos: list[tuple[int, str]]  # número de lote y qué le pasa
-    ultimo: str | None  # hash del último lote
+
+    @property
+    def lotes(self) -> int:
+        return len(self.hashes)
+
+    @property
+    def ultimo(self) -> str | None:
+        return self.hashes[-1] if self.hashes else None
 
     @property
     def integro(self) -> bool:
+        """Nada cambió. También es cierto si no hay nada sellado."""
         return not (self.alteradas or self.borradas or self.fallos)
+
+    def lote_con(self, hash: str) -> int | None:
+        """Número del lote con ese hash; None si no está o la cadena no es válida."""
+        if self.fallos or hash not in self.hashes:
+            return None
+        return self.hashes.index(hash) + 1
 
 
 # --- Hashes
@@ -162,20 +190,27 @@ def _hash_lote(datos: dict) -> str:
 # --- Sobre el almacén
 
 
-def sellar(almacen: Almacen) -> Lote | None:
-    """Mete en un lote nuevo las notas sin sellar; None si no hay ninguna.
+def sellar(almacen: Almacen) -> Sellado:
+    """Mete en un lote nuevo las notas sin sellar.
 
-    Una nota guardada que no se pueda leer se queda sin sellar.
+    Lanza `CadenaRota` si los lotes que hay están alterados. No mira las notas
+    ya selladas: que falte alguna no impide seguir.
     """
     with almacen.sellando():
-        nuevas = [
-            (id, h)
-            for id, nota in almacen.notas(selladas=False)
-            if (h := _hoja_legible(nota)) is not None
-        ]
-        if not nuevas:
-            return None
         lotes = almacen.lotes()
+        fallos = _fallos_cadena(lotes, _por_lote(almacen.hojas()))
+        if fallos:
+            raise CadenaRota("; ".join(f"lote {n}: {fallo}" for n, fallo in fallos))
+        nuevas = []
+        ilegibles = []
+        for id, nota in almacen.notas(selladas=False):
+            h = _hoja_legible(nota)
+            if h is None:
+                ilegibles.append(id)
+            else:
+                nuevas.append((id, h))
+        if not nuevas:
+            return Sellado(None, ilegibles)
         lote = Lote(
             lote=lotes[-1].lote + 1 if lotes else 1,
             anterior=lotes[-1].hash if lotes else None,
@@ -186,7 +221,14 @@ def sellar(almacen: Almacen) -> Lote | None:
         )
         lote.hash = _hash_lote(asdict(lote))
         almacen.agregar_lote(lote, [(id, h.hex()) for id, h in nuevas])
-        return lote
+        return Sellado(lote, ilegibles)
+
+
+def _por_lote(hojas: Iterable[Hoja]) -> dict[int, list[Hoja]]:
+    grupos: dict[int, list[Hoja]] = {}
+    for h in hojas:
+        grupos.setdefault(h.lote, []).append(h)
+    return grupos
 
 
 def _fallos_lote(lote: Lote, anterior: Lote | None, hojas: list[Hoja]) -> list[str]:
@@ -215,19 +257,35 @@ def _fallos_lote(lote: Lote, anterior: Lote | None, hojas: list[Hoja]) -> list[s
     return fallos
 
 
+def _fallos_cadena(
+    lotes: list[Lote], por_lote: dict[int, list[Hoja]]
+) -> list[tuple[int, str]]:
+    """Qué está mal en los lotes, sin mirar las notas."""
+    fallos = []
+    anterior = None
+    for lote in lotes:
+        for fallo in _fallos_lote(lote, anterior, por_lote.get(lote.lote, [])):
+            fallos.append((lote.lote, fallo))
+        anterior = lote
+    conocidos = {lote.lote for lote in lotes}
+    return fallos + [
+        (numero, "no está, pero quedan notas suyas")
+        for numero in por_lote if numero not in conocidos
+    ]
+
+
 def verificar(almacen: Almacen) -> Verificacion:
     """Recalcula todo lo sellado desde las notas guardadas.
 
-    No puede ver que falten los últimos lotes, ni una cadena rehecha entera:
-    para eso hay que comparar `ultimo` con un hash publicado fuera.
+    No puede ver que se rehicieran los lotes desde uno cualquiera, aunque sea
+    solo el último, ni que falten los últimos o todos: para eso hay que buscar
+    un hash publicado fuera con `Verificacion.lote_con`.
     """
     with almacen.leyendo():
         lotes = almacen.lotes()
-        por_lote: dict[int, list[Hoja]] = {}
-        faltan: dict[int, str] = {}  # notas selladas que aún no aparecen
-        for h in almacen.hojas():
-            por_lote.setdefault(h.lote, []).append(h)
-            faltan[h.id] = h.hoja
+        por_lote = _por_lote(almacen.hojas())
+        # Notas selladas que aún no aparecen.
+        faltan = {h.id: h.hoja for hojas in por_lote.values() for h in hojas}
         selladas = len(faltan)
         alteradas = []
         for id, nota in almacen.notas(selladas=True):
@@ -237,21 +295,13 @@ def verificar(almacen: Almacen) -> Verificacion:
             del faltan[id]
         sin_sellar = almacen.cuantas_sin_sellar()
 
-    fallos = []
-    anterior = None
-    for lote in lotes:
-        for fallo in _fallos_lote(lote, anterior, por_lote.pop(lote.lote, [])):
-            fallos.append((lote.lote, fallo))
-        anterior = lote
-    fallos += [(numero, "no está, pero quedan notas suyas") for numero in por_lote]
     return Verificacion(
-        lotes=len(lotes),
+        hashes=[lote.hash for lote in lotes],
         notas=selladas,
         sin_sellar=sin_sellar,
         alteradas=alteradas,
         borradas=sorted(faltan),
-        fallos=fallos,
-        ultimo=lotes[-1].hash if lotes else None,
+        fallos=_fallos_cadena(lotes, por_lote),
     )
 
 
@@ -304,6 +354,21 @@ def _es_hash(valor: object) -> bool:
     return isinstance(valor, str) and bool(re.fullmatch("[0-9a-f]{64}", valor))
 
 
+def _es_instante(valor: object) -> bool:
+    """Fecha y hora en UTC, escrita como se escribe al sellar."""
+    try:
+        return _instante(datetime.fromisoformat(valor)) == valor
+    except ILEGIBLE:
+        return False
+
+
+def _es_declarada(valor: object) -> bool:
+    try:
+        return _declarada(leer_fecha_declarada(valor)) == valor
+    except ILEGIBLE:
+        return False
+
+
 def _tiene(valor: object, claves: set[str]) -> bool:
     return isinstance(valor, dict) and valor.keys() == claves
 
@@ -315,14 +380,15 @@ def _bien_formada(prueba: object) -> bool:
     ):
         return False
     nota, lote = prueba["nota"], prueba["lote"]
-    textos = {"url", "fuente", "titulo", "visto_en"}
+    textos = {"url", "fuente", "titulo"}
     return (
         prueba["formato"] == FORMATO
         and prueba["alcance"] == ALCANCE
-        and _tiene(nota, textos | {"texto_sha256", "fecha_declarada"})
+        and _tiene(nota, textos | {"texto_sha256", "fecha_declarada", "visto_en"})
         and all(isinstance(nota[c], str) for c in textos)
         and _es_hash(nota["texto_sha256"])
-        and isinstance(nota["fecha_declarada"], str | None)
+        and _es_declarada(nota["fecha_declarada"])
+        and _es_instante(nota["visto_en"])
         and _tiene(
             lote, {"lote", "anterior", "raiz", "hojas", "sellado_en", "hash"}
         )
@@ -332,7 +398,7 @@ def _bien_formada(prueba: object) -> bool:
              else _es_hash(lote["anterior"]))
         and _es_hash(lote["raiz"])
         and _es_hash(lote["hash"])
-        and isinstance(lote["sellado_en"], str)
+        and _es_instante(lote["sellado_en"])
         and type(prueba["posicion"]) is int
         and 0 <= prueba["posicion"] < lote["hojas"]
         and isinstance(prueba["camino"], list)

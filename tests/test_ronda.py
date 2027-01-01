@@ -472,3 +472,17 @@ def test_un_fallo_al_sellar_no_pierde_la_ronda(almacen, web, monkeypatch):
 
     assert (resumen.nuevas, resumen.selladas, resumen.errores) == (1, 0, 1)
     assert errores(almacen)[0][0] == "Sello"
+
+
+def test_la_ronda_anota_las_notas_que_no_pudo_sellar(almacen, web):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    almacen._db.execute("DELETE FROM hojas")
+    almacen._db.execute("DELETE FROM lotes")
+    almacen._db.execute("UPDATE notas SET fecha_declarada = 'x'")
+    almacen._db.commit()
+
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.selladas, resumen.errores) == (0, 1)
+    assert errores(almacen)[-1][0] == "Sello"

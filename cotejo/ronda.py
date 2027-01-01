@@ -192,8 +192,10 @@ def ronda(
     except Exception as error:  # lo capturado ya está guardado
         anotar_error("Agrupación", repr(error))
     try:
-        lote = sellar(almacen)
-        resumen.selladas = lote.hojas if lote else 0
+        sellado = sellar(almacen)
+        resumen.selladas = sellado.lote.hojas if sellado.lote else 0
+        if sellado.ilegibles:
+            anotar_error("Sello", f"notas que no se pueden leer: {sellado.ilegibles}")
     except Exception as error:
         anotar_error("Sello", repr(error))
 

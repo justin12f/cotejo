@@ -77,7 +77,13 @@ CREATE TABLE IF NOT EXISTS hojas (
     UNIQUE (lote, posicion)
 );
 """
-COLUMNAS = "url, fuente, titulo, texto, autor, fecha_declarada, visto_en, hash"
+# Python no admite `infinity` ni años fuera de 1 a 9999: llegan como NULL. El
+# margen de un día es por la zona horaria de la sesión.
+COLUMNAS = (
+    "url, fuente, titulo, texto, autor, fecha_declarada,"
+    " CASE WHEN visto_en BETWEEN '0001-01-02 00:00:00+00'"
+    " AND '9999-12-30 00:00:00+00' THEN visto_en END, hash"
+)
 SELLADA = "EXISTS (SELECT 1 FROM hojas WHERE hojas.id = notas.id)"
 
 
@@ -89,6 +95,8 @@ def _utc(fecha: datetime) -> datetime:
 def _nota(fila: tuple) -> Nota:
     """De las COLUMNAS a una Nota."""
     url, fuente, titulo, texto, autor, declarada, visto, h = fila
+    if visto is None:
+        raise ValueError("visto_en fuera de rango")
     return Nota(
         url=url,
         fuente=fuente,

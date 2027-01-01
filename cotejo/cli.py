@@ -7,8 +7,10 @@ Capturar y buscar: `ronda`, `buscar`, `historia`. Temas: `agrupar`, `temas`,
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import NoReturn
 
 from cotejo.agrupar import UMBRAL_TEMA, Tema, agrupar, tema, temas
@@ -19,7 +21,7 @@ from cotejo.embeddings import embeber
 from cotejo.fuentes import leer_fuentes
 from cotejo.ronda import Resumen, ronda
 from cotejo.sello import (
-    SinPrueba, Verificacion, comprobar, leer_prueba, prueba, sellar, verificar,
+    CadenaRota, SinPrueba, Verificacion, comprobar, leer_prueba, prueba, sellar, verificar,
 )
 
 
@@ -42,6 +44,13 @@ def _id(texto: str) -> int:
     if numero >= 2**63:  # no cabe en la base
         raise argparse.ArgumentTypeError("no es un id")
     return numero
+
+
+def _hash(texto: str) -> str:
+    hash = texto.strip().lower()
+    if not re.fullmatch("[0-9a-f]{64}", hash):
+        raise argparse.ArgumentTypeError("son 64 cifras hexadecimales")
+    return hash
 
 
 def _argumentos() -> argparse.ArgumentParser:
@@ -89,8 +98,17 @@ def _argumentos() -> argparse.ArgumentParser:
 
     comandos.add_parser("sellar", parents=[comun],
                         help="meter en un lote encadenado las notas sin sellar")
-    comandos.add_parser("verificar", parents=[comun],
-                        help="buscar cambios o borrados en lo ya sellado")
+    orden = comandos.add_parser(
+        "verificar", parents=[comun],
+        help="buscar cambios o borrados en lo ya sellado",
+        description="Recalcula lo sellado de cada nota: dirección, medio, título,"
+        " texto, fecha declarada y cuándo se vio. El autor no se sella: si"
+        " cambia, aquí no se nota. Sale con error si algo cambió o si no hay"
+        " nada sellado.",
+    )
+    orden.add_argument("--hash", type=_hash, metavar="HASH",
+                       help="confirmar que es el de un lote de la cadena, por"
+                       " ejemplo uno que se publicó fuera")
     orden = comandos.add_parser("prueba", parents=[comun],
                                 help="prueba de una nota sellada, en JSON")
     orden.add_argument("id", type=_id, metavar="ID", help="el de la nota")
@@ -169,14 +187,16 @@ def _resumen(resumen: Resumen) -> str:
 
 
 def _sellado(almacen: Almacen) -> str:
-    nuevo = sellar(almacen)
-    lineas = [f"Selladas: {nuevo.hojas if nuevo else 0}"]
-    lote = nuevo or next(reversed(almacen.lotes()), None)
+    sellado = sellar(almacen)
+    lineas = [f"Nota #{id}: no se puede leer, sigue sin sellar"
+              for id in sellado.ilegibles]
+    lineas.append(f"Selladas: {sellado.lote.hojas if sellado.lote else 0}")
+    lote = sellado.lote or next(reversed(almacen.lotes()), None)
     if lote:
         lineas += [
-            "El hash del último lote solo prueba fechas ante terceros si se publica"
-            " fuera de este archivo:",
-            f"Lote {lote.lote}: {lote.hash}",
+            "Ante terceros, la prueba de una nota solo cuenta si se publicó fuera de"
+            " este archivo el hash de su propio lote, no el de otro.",
+            f"Hash del lote {lote.lote}: {lote.hash}",
         ]
     return "\n".join(lineas)
 
@@ -185,22 +205,43 @@ def _revision(revision: Verificacion) -> str:
     lineas = [f"Nota #{id}: alterada después de sellarla" for id in revision.alteradas]
     lineas += [f"Nota #{id}: borrada después de sellarla" for id in revision.borradas]
     lineas += [f"Lote {numero}: {fallo}" for numero, fallo in revision.fallos]
-    if revision.integro:
-        lineas.append(
-            "Sin cambios en lo sellado." if revision.lotes else "Nada sellado."
-        )
+    if revision.integro and revision.lotes:
+        lineas.append("Sin cambios a la vista en lo sellado.")
     lineas += [
         f"Lotes: {revision.lotes}",
         f"Selladas: {revision.notas}",
         f"Sin sellar: {revision.sin_sellar}",
     ]
-    if revision.ultimo:
+    if revision.lotes:
         lineas += [
-            "Si faltan los últimos lotes o se rehízo toda la cadena, aquí no se ve:"
-            " compara con un hash publicado fuera.",
             f"Hash del último lote: {_legible(str(revision.ultimo))}",
+            "Lo que aquí no se ve: que falten los últimos lotes, o que alguien"
+            " cambiara notas y rehiciera los lotes desde cualquiera de ellos, aunque"
+            " sea solo el último. Para descartarlo, busca un hash publicado fuera:"
+            " cotejo verificar --hash HASH",
         ]
+    else:
+        lineas.append(
+            "Nada sellado: no hay nada que verificar. Ojo: si ya habías sellado,"
+            " borraron los lotes o esta no es la base."
+        )
     return "\n".join(lineas)
+
+
+def _buscado(revision: Verificacion, hash: str) -> str:
+    """Qué dice la cadena de un hash publicado fuera."""
+    lote = revision.lote_con(hash)
+    if lote is not None:
+        return (
+            f"El hash buscado es el del lote {lote}: ese lote y los anteriores son"
+            " los que había cuando se publicó. De los posteriores no dice nada."
+        )
+    if revision.fallos:
+        return "El hash buscado no se puede confirmar: hay lotes alterados."
+    return (
+        "El hash buscado no es el de ningún lote: si salió de este archivo,"
+        " rehicieron o borraron lotes, o esta no es la base."
+    )
 
 
 def _json(datos: dict) -> str:
@@ -250,8 +291,16 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(f"no se pudo leer {args.fuentes}: {error}")
 
+    destino = args.db or os.environ.get("COTEJO_DB") or "cotejo.db"
+    if (
+        args.comando == "verificar"
+        and not destino.startswith(("postgresql://", "postgres://"))
+        and not Path(destino).exists()
+    ):
+        # Abrirla la crearía vacía.
+        _fallar(f"No se pudo verificar: no existe la base {destino}")
     try:
-        almacen = abrir(args.db or os.environ.get("COTEJO_DB") or "cotejo.db")
+        almacen = abrir(destino)
     except ModuleNotFoundError as error:
         if error.name != "psycopg":
             raise
@@ -277,12 +326,22 @@ def main(argv: list[str] | None = None) -> None:
             print(_cronologia(grupo) if grupo else "Sin resultados.")
             return
         if args.comando == "sellar":
-            print(_sellado(almacen))
+            try:
+                print(_sellado(almacen))
+            except CadenaRota as error:
+                _fallar(f"No se selló nada, los lotes están alterados: {error}."
+                        " Mira `cotejo verificar`.")
             return
         if args.comando == "verificar":
             revision = verificar(almacen)
             print(_revision(revision))
-            if not revision.integro:
+            if args.hash:
+                print(_buscado(revision, args.hash))
+            if (
+                not revision.integro
+                or not revision.lotes
+                or (args.hash and revision.lote_con(args.hash) is None)
+            ):
                 raise SystemExit(1)
             return
         if args.comando == "prueba":
