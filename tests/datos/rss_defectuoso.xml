@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Medio con XML mal formado</title>
+    <item>
+      <title>Agua & luz</title>
+      <link>https://medio.example/notas/agua</link>
+    </item>
+  </channel>
+</rss>
