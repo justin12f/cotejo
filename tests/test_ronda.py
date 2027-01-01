@@ -385,7 +385,7 @@ def test_ni_un_bloqueo_ni_la_portada_se_archivan_como_version(
     correr(almacen, web, fuentes=[UNA])
 
     visto = {"429": ("[429] GET " + A), "portada": "[200] GET https://una.mx/"}
-    textos = [visto[bloqueo], pagina("otra cosa"), visto[bloqueo] + " (9B)"]
+    textos = ["Navigated", "", pagina("otra cosa"), visto[bloqueo] + " (9B)"]
     salida = "\n".join(
         json.dumps({"id": i, "result": {"content": [{"type": "text", "text": t}]}})
         for i, t in enumerate(textos, 1)

@@ -36,7 +36,7 @@ def ejecutar(monkeypatch):
         salida = None  # si no es None, sustituye a toda la respuesta
         html, estado = HTML, 200
         documento = None  # URL que acabó cargando, si no es la pedida
-        fallos = ()  # ids de las llamadas que obscura responde con error
+        fallos = ()  # llamadas que obscura responde con error
 
         def __init__(self):
             self.llamadas = []
@@ -70,6 +70,7 @@ def ejecutar(monkeypatch):
             textos = {
                 "browser_navigate": f"Navigated to {documento} — \"Nota\"",
                 "browser_evaluate": self.html,
+                "espera": "",
                 "browser_network_requests": (
                     f"[{self.estado}] GET {documento} (170B)\n"
                     "[404] GET https://ejemplo.mx/e.css (9B)"
@@ -83,6 +84,8 @@ def ejecutar(monkeypatch):
                     resultado = {"protocolVersion": "2024-11-05"}
                 else:
                     nombre = mensaje["params"]["name"]
+                    if "Promise" in mensaje["params"]["arguments"].get("expression", ""):
+                        nombre = "espera"
                     resultado = {
                         "content": [{"type": "text", "text": textos[nombre]}]
                     }
@@ -147,6 +150,12 @@ def test_un_error_de_obscura_lanza_error(ejecutar, fallo):
 
     with pytest.raises(ErrorDescarga, match="obscura falló"):
         obscura(URL)
+
+
+def test_si_la_espera_se_agota_se_toma_el_html_que_haya(ejecutar):
+    ejecutar.fallos = ("espera",)
+
+    assert obscura(URL) == HTML
 
 
 @pytest.mark.parametrize("salida", ["", "no es json\n", "[]\n", '{"id": 1}\n'])

@@ -18,8 +18,9 @@ from cotejo.descubrir import normalizar
 
 ESPERA_SEGUNDOS = 60
 
-# El HTML cuando lleva segundo y medio sin cambiar, o a los cinco segundos.
-HTML_ESTABLE = """
+HTML = "document.documentElement.outerHTML"
+# Termina cuando el HTML lleva segundo y medio sin cambiar, o a los 5 segundos.
+ESPERAR_HTML_ESTABLE = """
 new Promise(listo => {
   const inicio = Date.now();
   let anterior = "", iguales = 0;
@@ -27,12 +28,15 @@ new Promise(listo => {
     const html = document.documentElement.outerHTML;
     iguales = html === anterior ? iguales + 1 : 0;
     anterior = html;
-    if (iguales >= 6 || Date.now() - inicio > 5000) listo(html);
+    if (iguales >= 6 || Date.now() - inicio > 5000) listo("");
     else setTimeout(mirar, 250);
   };
   mirar();
 })
 """
+
+# Ids de las llamadas a obscura cuya respuesta importa.
+NAVEGAR, LEER_HTML, LEER_PETICIONES = 1, 3, 4
 
 # Recibe una URL y devuelve el HTML de la página.
 Descargador = Callable[[str], str]
@@ -107,7 +111,7 @@ def _leer(salida: str) -> dict[int, str]:
         if not linea.strip():
             continue
         respuesta = json.loads(linea)
-        if respuesta.get("id") not in (1, 2, 3):
+        if respuesta.get("id") not in (NAVEGAR, LEER_HTML, LEER_PETICIONES):
             continue
         resultado = respuesta["result"]
         texto = resultado["content"][0]["text"]
@@ -131,9 +135,13 @@ def _navegar(url: str) -> tuple[int, str, str]:
             },
         },
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        _llamada(1, "browser_navigate", url=url),
-        _llamada(2, "browser_evaluate", expression=HTML_ESTABLE, timeoutMs=10_000),
-        _llamada(3, "browser_network_requests"),
+        _llamada(NAVEGAR, "browser_navigate", url=url),
+        # Si la página no deja esperar, se toma el HTML que haya.
+        _llamada(
+            2, "browser_evaluate", expression=ESPERAR_HTML_ESTABLE, timeoutMs=10_000
+        ),
+        _llamada(LEER_HTML, "browser_evaluate", expression=HTML),
+        _llamada(LEER_PETICIONES, "browser_network_requests"),
     ]
     try:
         with turno(url):
@@ -153,7 +161,7 @@ def _navegar(url: str) -> tuple[int, str, str]:
         raise ErrorDescarga(f"{url}: obscura falló: {motivo}")
     try:
         textos = _leer(proceso.stdout)
-        html, peticiones = textos[2], textos[3]
+        html, peticiones = textos[LEER_HTML], textos[LEER_PETICIONES]
     except ErrorDescarga as error:
         raise ErrorDescarga(f"{url}: {error}") from error
     except (ValueError, LookupError, TypeError, AttributeError) as error:

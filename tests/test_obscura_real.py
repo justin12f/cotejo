@@ -41,6 +41,8 @@ def sitio(monkeypatch):
                 cuerpo = ""
             elif self.path == "/js":
                 cuerpo = NOTA.format(GUION)
+            elif self.path == "/sin-temporizadores":
+                cuerpo = NOTA.format("<script>window.setTimeout = () => 0</script>")
             elif self.path == "/bloqueo" and segunda:
                 estado = 429
             elif self.path == "/redirige" and segunda:
@@ -77,6 +79,10 @@ def test_baja_la_pagina_con_dos_peticiones_y_un_robots(sitio):
 
 def test_espera_a_javascript_y_tolera_que_cambie_la_direccion(sitio):
     assert "tardío</body>" in obscura(f"{sitio.base}/js")
+
+
+def test_una_pagina_que_impide_esperar_se_baja_igual(sitio):
+    assert "texto ñ" in obscura(f"{sitio.base}/sin-temporizadores")
 
 
 def test_bloqueo_en_la_segunda_peticion(sitio):
