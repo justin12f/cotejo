@@ -12,7 +12,9 @@ from datetime import datetime, timedelta, timezone
 from cotejo.almacen.base import Almacen, Miembro, NotaTema
 from cotejo.deduplicar import coseno
 
-UMBRAL_TEMA = 0.70  # provisional: falta calibrarlo con notas reales
+# Calibrado con 30 pares de notas reales de un solo día, etiquetados por un agente
+# de IA: 0.70 separó mejor que 0.65 y 0.75. Aun así mezcla temas; ver el README.
+UMBRAL_TEMA = 0.70
 DIAS_TEMA = 7
 
 
