@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Medio de ejemplo</title>
+    <link>https://medio.example/</link>
+    <description>Fuente inventada para las pruebas</description>
+    <item>
+      <title>Segunda</title>
+      <link>https://medio.example/notas/segunda?utm_source=rss&amp;utm_medium=feed</link>
+    </item>
+    <item>
+      <title>Primera</title>
+      <link>HTTPS://Medio.Example/notas/Primera?id=7#comentarios</link>
+    </item>
+    <item>
+      <title>Segunda repetida</title>
+      <link>https://medio.example/notas/segunda?fbclid=abc123</link>
+    </item>
+    <item>
+      <title>Sin enlace web</title>
+      <link>mailto:redaccion@medio.example</link>
+    </item>
+    <item>
+      <title>Sin enlace</title>
+    </item>
+  </channel>
+</rss>

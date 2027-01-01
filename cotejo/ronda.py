@@ -1,0 +1,184 @@
+"""Una ronda de captura: descubrir, descargar, limpiar, deduplicar y guardar."""
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+from cotejo.almacen.base import Almacen
+from cotejo.deduplicar import clasificar
+from cotejo.descargar import Descargador, ErrorDescarga
+from cotejo.descubrir import descubrir
+from cotejo.embeddings import Embeber, recordar
+from cotejo.limpiar import limpiar
+from cotejo.modelos import Fuente
+
+FALLOS_OLLAMA = 3
+RECHAZOS_403 = 3
+
+
+@dataclass
+class Resumen:
+    """Qué pasó en una ronda."""
+
+    nuevas: int = 0
+    versiones: int = 0
+    copias: int = 0
+    parecidas: int = 0
+    sin_cambios: int = 0
+    descartadas: int = 0  # sin texto suficiente
+    errores: int = 0
+    sin_vector: int = 0
+    segundos: float = 0.0
+
+
+def _ahora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def ronda(
+    fuentes: list[Fuente],
+    almacen: Almacen,
+    descargadores: dict[str, Descargador],
+    embeber: Embeber,
+    *,
+    limite: int | None = None,
+    reloj: Callable[[], datetime] = _ahora,
+) -> Resumen:
+    """Captura las fuentes una tras otra; un fallo se registra y se sigue.
+
+    Baja las URLs del RSS que no estén archivadas (como mucho `limite` notas
+    nuevas por fuente) y vuelve a visitar las que toque revisar. Las pausas entre
+    peticiones las pone `cortesia`.
+    """
+    inicio = time.monotonic()
+    resumen = Resumen()
+    cerrados: set[str] = set()  # sitios a los que no se les pide más
+    rechazos: dict[str, int] = {}  # 403 seguidos por sitio
+    fallos_seguidos = 0
+
+    def anotar_error(fuente: str, mensaje: str) -> None:
+        almacen.registrar_error(fuente, mensaje)
+        resumen.errores += 1
+
+    def vectorizar(texto: str) -> list[float] | None:
+        """`embeber`, sin insistir cuando Ollama no contesta."""
+        nonlocal fallos_seguidos
+        if fallos_seguidos >= FALLOS_OLLAMA:
+            return None
+        vector = embeber(texto)
+        if vector is not None:
+            fallos_seguidos = 0
+            return vector
+        fallos_seguidos += 1
+        if fallos_seguidos == FALLOS_OLLAMA:
+            anotar_error(
+                "Ollama",
+                f"Ollama no responde ({FALLOS_OLLAMA} fallos seguidos): el resto"
+                " de la ronda queda sin vector",
+            )
+        return None
+
+    def capturar(url: str, fuente: Fuente, descargar: Descargador) -> bool:
+        """Visita una URL; True si guardó una nota de una URL nueva."""
+        nota = limpiar(descargar(url), url, fuente.nombre, reloj())
+        if nota is None:
+            resumen.descartadas += 1
+            return False
+
+        memo = recordar(vectorizar)
+        etiqueta, otro, puntaje = clasificar(nota, almacen, memo)
+        if etiqueta == "igual":
+            resumen.sin_cambios += 1
+            return False
+
+        # El vector, antes de guardar: es lo lento, y una interrupción ahí no
+        # debe dejar la nota sin su enlace.
+        vector = memo(nota.texto)
+        id = almacen.guardar(nota)
+        if vector is None:
+            resumen.sin_vector += 1
+        else:
+            almacen.guardar_vector(id, vector)
+        if etiqueta in ("copia", "parecida"):
+            almacen.enlazar(id, otro, etiqueta, puntaje)
+        almacen.marcar_visto(id, nota.visto_en)
+
+        match etiqueta:
+            case "version":
+                resumen.versiones += 1
+                return False
+            case "copia":
+                resumen.copias += 1
+            case "parecida":
+                resumen.parecidas += 1
+            case _:
+                resumen.nuevas += 1
+        return True
+
+    def bloqueo(fuente: str, sitio: str, estado: int | None) -> None:
+        """Un bloqueo se respeta: 429 a la primera; 403 si se repite."""
+        if estado == 403:
+            rechazos[sitio] = rechazos.get(sitio, 0) + 1
+        if estado == 429 or rechazos.get(sitio, 0) >= RECHAZOS_403:
+            cerrados.add(sitio)
+            anotar_error(
+                fuente,
+                f"{sitio} respondió {estado}: no se le pide más en esta ronda",
+            )
+
+    def intentar(url: str, fuente: Fuente, descargar: Descargador) -> bool:
+        sitio = urlsplit(url).netloc.lower()
+        if sitio in cerrados:
+            return False
+        try:
+            guardada = capturar(url, fuente, descargar)
+        except Exception as error:  # una nota rara no detiene la ronda
+            anotar_error(fuente.nombre, f"{url}: {error!r}")
+            if isinstance(error, ErrorDescarga):
+                bloqueo(fuente.nombre, sitio, error.estado)
+            return False
+        rechazos.pop(sitio, None)
+        return guardada
+
+    # Se decide antes de empezar, para no revisitar lo recién guardado.
+    revisitas: dict[str, list[str]] = {}
+    for url in almacen.por_revisar(reloj()):
+        revisitas.setdefault(almacen.versiones(url)[-1].fuente, []).append(url)
+
+    for fuente in fuentes:
+        descargar = descargadores.get(fuente.descargador)
+        if descargar is None:
+            anotar_error(
+                fuente.nombre, f"descargador desconocido: {fuente.descargador!r}"
+            )
+            continue
+
+        try:
+            enlaces = descubrir(fuente)
+        except Exception as error:  # sin RSS aún se pueden revisitar sus notas
+            anotar_error(fuente.nombre, str(error))
+            bloqueo(
+                fuente.nombre,
+                urlsplit(fuente.rss).netloc.lower(),
+                getattr(error, "estado", None),
+            )
+            enlaces = []
+
+        for url in revisitas.get(fuente.nombre, []):
+            intentar(url, fuente, descargar)
+            # Aunque falle o no cambie cuenta como visita: no insistir enseguida.
+            # Con el sitio cerrado no: queda pendiente para otra ronda.
+            if urlsplit(url).netloc.lower() not in cerrados:
+                almacen.marcar_visto(almacen.id_ultima(url), reloj())
+
+        guardadas = 0
+        for url in enlaces:
+            if limite is not None and guardadas >= limite:
+                break
+            if almacen.id_ultima(url) is None:
+                guardadas += intentar(url, fuente, descargar)
+
+    resumen.segundos = time.monotonic() - inicio
+    return resumen

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Medio con una entidad imposible</title>
+    <item>
+      <title>&#99999999999;</title>
+      <description>Agua & luz &#x110000;</description>
+      <link>https://medio.example/notas/entidad</link>
+    </item>
+  </channel>
+</rss>

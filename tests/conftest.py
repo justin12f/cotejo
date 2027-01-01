@@ -1,0 +1,131 @@
+"""Fixtures compartidas.
+
+Las pruebas del almacén corren contra SQLite y contra Postgres; las de
+Postgres se saltan sin `COTEJO_TEST_PG` (un DSN `postgresql://` de una base
+desechable). Cada prueba usa su propio esquema y lo borra al terminar.
+"""
+
+import os
+import uuid
+from email.message import Message
+from io import BytesIO
+from urllib.error import HTTPError
+
+import pytest
+
+from cotejo import cortesia
+from cotejo.almacen import abrir
+
+
+def _esquema_temporal():
+    dsn = os.environ.get("COTEJO_TEST_PG")
+    if not dsn:
+        pytest.skip("sin COTEJO_TEST_PG")
+    import psycopg
+
+    esquema = f"prueba_{uuid.uuid4().hex}"
+    with psycopg.connect(dsn, autocommit=True) as db:
+        # En public, para que borrar el esquema no se lleve la extensión.
+        db.execute("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public")
+        db.execute(f"CREATE SCHEMA {esquema}")
+    union = "&" if "?" in dsn else "?"
+    try:
+        yield f"{dsn}{union}options=-csearch_path%3D{esquema}%2Cpublic"
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as db:
+            db.execute(f"DROP SCHEMA {esquema} CASCADE")
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def destino(request, tmp_path):
+    """Dónde está la base, como se le daría a `--db`."""
+    if request.param == "sqlite":
+        yield str(tmp_path / "almacen.db")
+    else:
+        yield from _esquema_temporal()
+
+
+@pytest.fixture
+def almacen(destino):
+    alm = abrir(destino)
+    yield alm
+    alm.cerrar()
+
+
+class Reloj:
+    """Reloj de mentira: dormir solo adelanta la hora y queda anotado."""
+
+    def __init__(self):
+        self.ahora = 1000.0
+        self.pausas = []
+
+    def monotonic(self):
+        return self.ahora
+
+    def sleep(self, segundos):
+        self.pausas.append(segundos)
+        self.ahora += segundos
+
+
+class Respuesta(BytesIO):
+    def __init__(self, url, cuerpo=b""):
+        super().__init__(cuerpo)
+        self.url = url
+        self.leidos = 0
+
+    def read(self, *args):
+        datos = super().read(*args)
+        self.leidos += len(datos)
+        return datos
+
+    def geturl(self):
+        return self.url
+
+
+class Red:
+    """Sustituye a urlopen; sin configurar, robots.txt responde 404."""
+
+    def __init__(self):
+        self.peticiones = []
+        self.respuestas = []
+        self.errores = {}  # url -> excepción
+        self.destinos = {}  # url -> url final tras redirecciones
+        self.cuerpos = {}  # url -> bytes
+
+    def __call__(self, peticion, timeout):
+        url = peticion.full_url
+        self.peticiones.append((url, peticion.get_header("User-agent"), timeout))
+        if url in self.errores:
+            raise self.errores[url]
+        if url.endswith("/robots.txt") and url not in self.cuerpos:
+            raise HTTPError(url, 404, "error", Message(), BytesIO(b""))
+        respuesta = Respuesta(
+            self.destinos.get(url, url), self.cuerpos.get(url, b"<html>hola</html>")
+        )
+        self.respuestas.append(respuesta)
+        return respuesta
+
+    def urls(self):
+        return [url for url, _, _ in self.peticiones]
+
+    @property
+    def agentes(self):
+        return {agente for _, agente, _ in self.peticiones}
+
+
+@pytest.fixture(autouse=True)
+def reloj(monkeypatch):
+    """Ninguna prueba espera de verdad ni hereda visitas de otra."""
+    falso = Reloj()
+    monkeypatch.setattr(cortesia, "time", falso)
+    monkeypatch.setattr(cortesia, "_ultimas", {})
+    monkeypatch.setattr(cortesia, "_cache_robots", {})
+    return falso
+
+
+@pytest.fixture(autouse=True)
+def red(monkeypatch):
+    """Ninguna prueba toca la red."""
+    falsa = Red()
+    monkeypatch.setattr(cortesia, "urlopen", falsa)
+    return falsa

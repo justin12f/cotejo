@@ -29,7 +29,7 @@ Extraer afirmaciones, reputación, disputas, blockchain, web pública, API, site
 
 Cómo se combinan (propuesta): un solo pipeline en Python con dos puntos intercambiables.
 - **Almacén:** SQLite por defecto; Postgres + pgvector para el servidor.
-- **Descargador:** `obscura fetch` por defecto; Node + Puppeteer solo en los medios que lo necesiten.
+- **Descargador:** Obscura por defecto, con `obscura mcp`; Node + Puppeteer solo en los medios que lo necesiten. (Nota del 1 de enero de 2027: antes decía `obscura fetch`, que no informa el estado HTTP.)
 
 ## Piezas
 | Pieza | Hace | Recibe → entrega |
@@ -51,7 +51,7 @@ Cómo se combinan (propuesta): un solo pipeline en Python con dos puntos interca
 - DeepSeek: apagado por defecto. En esta capa solo se deja el punto de conexión.
 
 ## Orden de construcción
-1. Pipeline completo con SQLite y `obscura fetch`.
+1. Pipeline completo con SQLite y Obscura.
 2. Almacén Postgres + pgvector, con las mismas pruebas.
 3. Descargador Puppeteer, cuando un medio concreto lo necesite.
 
