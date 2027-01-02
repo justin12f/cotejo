@@ -53,6 +53,9 @@ services:
     command: [cotejo, web, --host, 0.0.0.0, --puerto, "8000"]
     environment:
       <<: *base
+      COTEJO_CONTACTO: ${COTEJO_CONTACTO:-}
+      COTEJO_WEB_LIMITE: ${COTEJO_WEB_LIMITE:-}
+      COTEJO_PROXY: ${COTEJO_PROXY:-}
     ports:
       - "127.0.0.1:${COTEJO_PUERTO:-8000}:8000"
     networks: [datos, frente]

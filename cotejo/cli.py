@@ -3,7 +3,8 @@
 Capturar y buscar: `ronda`, `buscar`, `historia`. Temas: `agrupar`, `temas`,
 `tema`. Prueba de existencia: `sellar`, `verificar`, `prueba`, `comprobar`.
 Publicarla fuera, solo si se pide y se confirma: `anclar`, `anclajes`.
-Consultar desde el navegador: `web`. Sacar a archivos: `exportar`. Los del
+Consultar desde el navegador: `web`. Sacar a archivos: `exportar`. No volver a
+capturar una dirección: `excluir`. Los del
 análisis están en `cotejo/analisis/comandos.py`.
 """
 
@@ -15,6 +16,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
+from urllib.parse import urlsplit
 
 from cotejo.agrupar import UMBRAL_TEMA, Tema, agrupar, completar_vectores, tema, temas
 from cotejo.almacen import abrir
@@ -64,6 +66,17 @@ def _puerto(texto: str) -> int:
     if not 1 <= numero <= 65535:
         raise argparse.ArgumentTypeError("un puerto va de 1 a 65535")
     return numero
+
+
+def _url(texto: str) -> str:
+    try:
+        partes = urlsplit(texto)
+        partes.port
+    except ValueError:
+        partes = None
+    if not partes or partes.scheme not in ("http", "https") or not partes.hostname:
+        raise argparse.ArgumentTypeError("debe ser una dirección http(s) completa")
+    return texto
 
 
 def _hash(texto: str) -> str:
@@ -150,6 +163,20 @@ def _argumentos() -> argparse.ArgumentParser:
     orden.add_argument("--puerto", type=_puerto, default=8000, metavar="P",
                        help="por omisión: %(default)s")
 
+    orden = comandos.add_parser(
+        "excluir", parents=[comun],
+        help="no volver a capturar unas direcciones",
+        description="Las rondas dejan de pedir y guardar esas direcciones, también"
+        " las revisitas. De cada una se guarda un hash, no la dirección. No borra lo"
+        " ya archivado: ver docs/correcciones.md.",
+    )
+    orden.add_argument("urls", nargs="*", type=_url, metavar="URL")
+    modo = orden.add_mutually_exclusive_group()
+    modo.add_argument("--quitar", action="store_true",
+                      help="que se puedan volver a capturar")
+    modo.add_argument("--lista", action="store_true",
+                      help="hash de las direcciones excluidas y desde cuándo")
+
     # Sin abreviaturas: la confirmación se escribe entera.
     orden = comandos.add_parser(
         "anclar", parents=[comun], allow_abbrev=False,
@@ -190,7 +217,9 @@ def _legible(texto: str) -> str:
     return "".join(c for c in " ".join(texto.split()) if c.isprintable())
 
 
-def _fecha(cuando: datetime) -> str:
+def _fecha(cuando: datetime | None) -> str:
+    if cuando is None:
+        return "fecha ilegible"
     return cuando.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
@@ -226,7 +255,7 @@ def _linea_tema(grupo: Tema) -> str:
 
 
 def _cronologia(grupo: Tema) -> str:
-    asignada = max(n.asignada_en for n in grupo.notas)
+    asignada = max((n.asignada_en for n in grupo.notas if n.asignada_en), default=None)
     lineas = [
         f"Historia #{grupo.id}: {_medios(grupo)}. Agrupación automática al"
         f" {_fecha(asignada)}; puede equivocarse."
@@ -413,6 +442,22 @@ def _anclajes(almacen: Almacen, args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def _excluir(almacen: Almacen, args: argparse.Namespace) -> str:
+    if args.lista:
+        return "\n".join(f"{hash} | {_fecha(cuando)}"
+                         for hash, cuando in almacen.exclusiones()) or "Sin resultados."
+    if args.quitar:
+        return f"Quitadas: {sum([almacen.readmitir(url) for url in args.urls])}"
+    ahora = datetime.now(timezone.utc)
+    quedan = sorted({id for url in args.urls for id in almacen.excluir(url, ahora)})
+    lineas = [f"Excluidas: {len(args.urls)}. No se volverán a capturar."]
+    if quedan:
+        lineas.append(
+            f"Siguen archivadas y a la vista: {', '.join(f'#{id}' for id in quedan)}."
+            " Para retirarlas, sigue docs/correcciones.md.")
+    return "\n".join(lineas)
+
+
 def _fallar(mensaje: str) -> NoReturn:
     print(mensaje, file=sys.stderr)
     raise SystemExit(1)
@@ -439,6 +484,9 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(f"no se pudo leer {args.fuentes}: {error}")
 
+    if args.comando == "excluir" and args.lista == bool(args.urls):
+        parser.error("excluir: da una o más URL, o solo --lista")
+
     if args.comando in ("anclar", "anclajes"):
         # Antes de abrir la base, y solo aquí: es un extra.
         try:
@@ -456,11 +504,17 @@ def main(argv: list[str] | None = None) -> None:
 
     destino = args.db or os.environ.get("COTEJO_DB") or "cotejo.db"
     if args.comando == "web":
+        from cotejo.web.ajustes import Ajustes
+
+        try:
+            ajustes = Ajustes.leer(os.environ)
+        except ValueError as error:
+            parser.error(str(error))
         try:
             # Aquí dentro: los demás comandos no necesitan el extra.
             from cotejo.web.app import servir
 
-            servir(destino, args.host, args.puerto)
+            servir(destino, args.host, args.puerto, ajustes)
         except ModuleNotFoundError as error:
             modulo = (error.name or "").partition(".")[0]
             extra = {"psycopg": "postgres", "fastapi": "web", "starlette": "web",
@@ -470,7 +524,7 @@ def main(argv: list[str] | None = None) -> None:
             parser.error(f"falta un extra: instala cotejo[{extra}]")
         return
     if (
-        args.comando in ("verificar", "exportar", "anclar", "anclajes")
+        args.comando in ("verificar", "exportar", "anclar", "anclajes", "excluir")
         and not destino.startswith(("postgresql://", "postgres://"))
         and not Path(destino).exists()
     ):
@@ -539,6 +593,9 @@ def main(argv: list[str] | None = None) -> None:
                 or (args.hash and revision.lote_con(args.hash) is None)
             ):
                 raise SystemExit(1)
+            return
+        if args.comando == "excluir":
+            print(_excluir(almacen, args))
             return
         if args.comando == "exportar":
             try:

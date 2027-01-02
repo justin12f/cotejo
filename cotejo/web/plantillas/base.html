@@ -1,3 +1,4 @@
+{% import "piezas.html" as piezas %}
 <!DOCTYPE html>
 <html lang="es-MX">
 <head>
@@ -33,6 +34,9 @@
   <div class="ancho">
     <p>Cotejo dice qué vio y cuándo, no qué es verdad. Las horas son del centro de México.</p>
     <p><a href="/metodo">Cómo funciona y qué no demuestra</a> · <a href="/metodo#api">API</a> · <a href="https://github.com/justin12f/cotejo" rel="noopener">Código abierto (MIT)</a></p>
+    {% if contacto %}
+    <p>Correcciones y datos personales: {{ piezas.contacto(contacto) }}</p>
+    {% endif %}
   </div>
 </footer>
 </body>

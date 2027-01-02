@@ -9,10 +9,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cotejo.almacen.base import (
-    SEGUNDOS_LECTURA, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
+    SEGUNDOS_LECTURA, Excluida, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
     Recibo, Resultado, SinBase, SinVectores, guardable, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
+from cotejo.exclusion import clave
+from cotejo.extracto import extracto_plegado
 from cotejo.modelos import Nota, leer_fecha_declarada
 from cotejo.analisis.tipos import (
     Afirmacion, Ausencia, Comparacion, Edicion, Extraccion,
@@ -113,11 +115,16 @@ CREATE TABLE IF NOT EXISTS comparaciones (
     fallidas TEXT NOT NULL,
     fallos INTEGER NOT NULL
 );
+-- Sin la dirección en claro: ver `cotejo.exclusion`.
+CREATE TABLE IF NOT EXISTS exclusiones (
+    clave TEXT PRIMARY KEY,
+    cuando TEXT NOT NULL
+);
 """
 COLUMNAS = "url, fuente, titulo, texto, autor, fecha_declarada, visto_en, hash"
 # De una `notas n` y su enlace `e`, los datos de una Fila.
 FILA = (
-    "n.id, n.url, n.fuente, n.titulo, n.visto_en, e.original_id, e.tipo,"
+    "n.id, n.url, n.fuente, n.titulo, instante(n.visto_en), e.original_id, e.tipo,"
     " (SELECT count(*) FROM notas v WHERE v.url = n.url AND v.id <= n.id),"
     " (SELECT count(*) FROM notas v WHERE v.url = n.url),"
     " (SELECT min(v.id) FROM notas v WHERE v.url = n.url)"
@@ -131,9 +138,37 @@ def _utc(fecha: datetime) -> str:
     return fecha.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
+# Fuera de aquí, al pasarla a otra zona horaria podría no caber en `datetime`.
+PRIMERA = datetime(1, 1, 2, tzinfo=timezone.utc)
+ULTIMA = datetime(9999, 12, 30, tzinfo=timezone.utc)
+
+
+def _instante(texto: str) -> str | None:
+    """La fecha como la escribe `_utc`; None si no se puede leer o no lleva zona."""
+    try:
+        fecha = datetime.fromisoformat(texto)
+        return _utc(fecha) if fecha.tzinfo and PRIMERA <= fecha <= ULTIMA else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _fecha(instante: str | None) -> datetime | None:
+    return instante and datetime.fromisoformat(instante)
+
+
+def _donde(buscado: str, titulo: bytes, texto: bytes) -> int:
+    """1 si lo buscado está en el título, 2 si en el extracto, 0 si en ninguno."""
+    # En bytes: así un texto que no es UTF-8 no hace fallar la consulta.
+    if buscado in titulo.decode("utf-8", "surrogateescape").casefold():
+        return 1
+    return 2 * (buscado in extracto_plegado(texto.decode("utf-8", "surrogateescape")))
+
+
 def _nota(fila: tuple) -> Nota:
     """De las COLUMNAS a una Nota."""
     url, fuente, titulo, texto, autor, declarada, visto, h = fila
+    if _instante(visto) is None:
+        raise ValueError("visto_en ilegible")
     return Nota(
         url=url,
         fuente=fuente,
@@ -163,10 +198,16 @@ class AlmacenSQLite:
             return
         # Agrupar retiene el bloqueo de escritura más que los 5 s por omisión.
         self._db = sqlite3.connect(ruta, timeout=60)
-        # lower() y LIKE de SQLite solo pliegan ASCII (no "Ú").
-        self._db.create_function("plegar", 1, str.casefold, deterministic=True)
+        self._funciones()
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(ESQUEMA)
+
+    def _funciones(self) -> None:
+        # lower() y LIKE de SQLite solo pliegan ASCII (no "Ú").
+        for nombre, cuantos, funcion in (
+            ("plegar", 1, str.casefold), ("instante", 1, _instante), ("donde", 3, _donde),
+        ):
+            self._db.create_function(nombre, cuantos, funcion, deterministic=True)
 
     def _abrir_lectura(self, ruta: Path) -> None:
         if not ruta.exists():
@@ -177,7 +218,7 @@ class AlmacenSQLite:
         try:
             limite = time.monotonic() + SEGUNDOS_LECTURA
             self._db.set_progress_handler(lambda: time.monotonic() > limite, 10_000)
-            self._db.create_function("plegar", 1, str.casefold, deterministic=True)
+            self._funciones()
             revisar_tablas({
                 nombre for (nombre,) in self._db.execute(
                     "SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -192,6 +233,8 @@ class AlmacenSQLite:
         with self._db:
             # Toma el bloqueo de escritura antes de leer la última versión.
             self._db.execute("BEGIN IMMEDIATE")
+            if self.excluida(nota.url):
+                raise Excluida
             ultima = self._db.execute(
                 "SELECT id, hash FROM notas WHERE url = ? ORDER BY id DESC LIMIT 1",
                 (nota.url,),
@@ -214,6 +257,34 @@ class AlmacenSQLite:
                 (nota.url, visto, visto),
             )
         return cursor.lastrowid
+
+    def excluir(self, url: str, cuando: datetime) -> list[int]:
+        buscada = clave(url)
+        with self._db:
+            self._db.execute(
+                "INSERT INTO exclusiones (clave, cuando) VALUES (?, ?)"
+                " ON CONFLICT (clave) DO NOTHING",
+                (buscada, _utc(cuando)),
+            )
+            filas = self._db.execute("SELECT id, url FROM notas ORDER BY id")
+            return [id for id, otra in filas if clave(otra) == buscada]
+
+    def readmitir(self, url: str) -> bool:
+        with self._db:
+            return self._db.execute(
+                "DELETE FROM exclusiones WHERE clave = ?", (clave(url),)
+            ).rowcount > 0
+
+    def excluida(self, url: str) -> bool:
+        return self._db.execute(
+            "SELECT 1 FROM exclusiones WHERE clave = ?", (clave(url),)
+        ).fetchone() is not None
+
+    def exclusiones(self) -> list[tuple[str, datetime]]:
+        filas = self._db.execute(
+            "SELECT clave, cuando FROM exclusiones ORDER BY cuando, clave"
+        )
+        return [(hash, datetime.fromisoformat(cuando)) for hash, cuando in filas]
 
     def versiones(self, url: str) -> list[Nota]:
         filas = self._db.execute(
@@ -480,32 +551,32 @@ class AlmacenSQLite:
         limite: int = 20, desde: int = 0,
     ) -> tuple[list[Resultado], int]:
         buscado = texto.casefold()
-        en_titulo, en_texto = "instr(plegar(titulo), ?) > 0", "instr(plegar(texto), ?) > 0"
-        filtros, valores = [], []
+        donde, filtros, valores = "0", [], []
         if buscado:
-            filtros.append(f"({en_titulo} OR {en_texto})")
-            valores += [buscado] * 3
-        else:
-            en_titulo = "FALSE"
+            donde = "donde(?, CAST(titulo AS BLOB), CAST(texto AS BLOB))"
+            filtros.append("donde > 0")
+            valores.append(buscado)
         if fuente is not None:
             filtros.append("fuente = ?")
             valores.append(fuente)
-        donde = "WHERE " + " AND ".join(filtros) if filtros else ""
+        filtro = "WHERE " + " AND ".join(filtros) if filtros else ""
         orden = "ASC" if antiguas else "DESC"
         filas = self._db.execute(
-            f"WITH coincidentes AS (SELECT id, visto_en, {en_titulo} AS en_titulo"
-            f" FROM notas {donde}),"
+            # MATERIALIZED: que `donde` no se calcule dos veces.
+            f"WITH todas AS MATERIALIZED (SELECT id, fuente, instante(visto_en) AS visto,"
+            f" {donde} AS donde FROM notas),"
+            f" coincidentes AS (SELECT * FROM todas {filtro}),"
             " tramo AS (SELECT * FROM coincidentes"
-            f" ORDER BY visto_en {orden}, id {orden} LIMIT ? OFFSET ?)"
-            f" SELECT {FILA}, n.texto, t.en_titulo,"
+            f" ORDER BY visto IS NULL, visto {orden}, id {orden} LIMIT ? OFFSET ?)"
+            f" SELECT {FILA}, n.texto, t.donde = 1,"
             " (SELECT count(*) FROM coincidentes)"
             f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
-            f" ORDER BY n.visto_en {orden}, n.id {orden}",
+            f" ORDER BY t.visto IS NULL, t.visto {orden}, n.id {orden}",
             (*valores, limite, desde),
         ).fetchall()
         total = filas[0][-1] if filas else 0
         return [
-            Resultado(id, url, medio, titulo, datetime.fromisoformat(visto), *resto,
+            Resultado(id, url, medio, titulo, _fecha(visto), *resto,
                       bool(hallado))
             for id, url, medio, titulo, visto, *resto, hallado, _ in filas
         ], total
@@ -515,7 +586,7 @@ class AlmacenSQLite:
             f"SELECT {FILA} FROM notas n {CON_ENLACE} {resto}", valores
         )
         return [
-            Fila(id, url, fuente, titulo, datetime.fromisoformat(visto), *otros)
+            Fila(id, url, fuente, titulo, _fecha(visto), *otros)
             for id, url, fuente, titulo, visto, *otros in filas
         ]
 
@@ -524,7 +595,8 @@ class AlmacenSQLite:
 
     def derivadas(self, id: int, limite: int) -> list[Fila]:
         return self._filas_de(
-            "WHERE e.original_id = ? ORDER BY n.visto_en, n.id LIMIT ?", (id, limite)
+            "WHERE e.original_id = ? ORDER BY instante(n.visto_en) IS NULL,"
+            " instante(n.visto_en), n.id LIMIT ?", (id, limite)
         )
 
     def versiones_de(self, id: int) -> list[tuple[int, Nota | None]]:
@@ -537,12 +609,12 @@ class AlmacenSQLite:
 
     def medios(self) -> list[Medio]:
         filas = self._db.execute(
-            "SELECT fuente, count(DISTINCT url), count(*), min(visto_en), max(visto_en)"
+            "SELECT fuente, count(DISTINCT url), count(*),"
+            " min(instante(visto_en)), max(instante(visto_en))"
             " FROM notas GROUP BY fuente"
         )
         return [
-            Medio(nombre, notas, versiones, datetime.fromisoformat(primera),
-                  datetime.fromisoformat(ultima))
+            Medio(nombre, notas, versiones, _fecha(primera), _fecha(ultima))
             for nombre, notas, versiones, primera, ultima in filas
         ]
 
@@ -551,27 +623,27 @@ class AlmacenSQLite:
     ) -> list[tuple[int, datetime]]:
         corte, valores = "", [min_fuentes]
         if antes is not None:
-            corte = "AND (max(n.visto_en), t.historia) < (?, ?)"
+            corte = "AND (ultima, t.historia) < (?, ?)"
             valores += [_utc(antes[1]), antes[0]]
         filas = self._db.execute(
-            "SELECT t.historia, max(n.visto_en) FROM temas t JOIN notas n ON n.id = t.id"
-            f" GROUP BY t.historia HAVING count(DISTINCT n.fuente) >= ? {corte}"
-            " ORDER BY max(n.visto_en) DESC, t.historia DESC LIMIT ?",
+            "SELECT t.historia, max(instante(n.visto_en)) AS ultima"
+            " FROM temas t JOIN notas n ON n.id = t.id GROUP BY t.historia"
+            f" HAVING ultima IS NOT NULL AND count(DISTINCT n.fuente) >= ? {corte}"
+            " ORDER BY ultima DESC, t.historia DESC LIMIT ?",
             (*valores, limite),
         )
         return [(id, datetime.fromisoformat(ultima)) for id, ultima in filas]
 
     def miembros_de(self, historias: list[int]) -> list[Miembro]:
         filas = self._db.execute(
-            f"SELECT {FILA}, t.historia, t.puntaje, t.asignada_en"
+            f"SELECT {FILA}, t.historia, t.puntaje, instante(t.asignada_en)"
             f" FROM temas t JOIN notas n ON n.id = t.id {CON_ENLACE}"
             " WHERE t.historia IN (SELECT value FROM json_each(?))"
-            " ORDER BY n.visto_en, n.id",
+            " ORDER BY instante(n.visto_en) IS NULL, instante(n.visto_en), n.id",
             (json.dumps(historias),),
         )
         return [
-            Miembro(id, url, fuente, titulo, datetime.fromisoformat(visto), *resto,
-                    datetime.fromisoformat(asignada))
+            Miembro(id, url, fuente, titulo, _fecha(visto), *resto, _fecha(asignada))
             for id, url, fuente, titulo, visto, *resto, asignada in filas
         ]
 

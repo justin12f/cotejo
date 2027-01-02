@@ -23,7 +23,9 @@ docker compose logs -f rondas
 
 La web queda en <http://127.0.0.1:8000>. **La primera ronda empieza enseguida** y
 pide páginas a los medios de `fuentes.toml`; las siguientes, 6 horas después de
-terminar la anterior. Intervalo, límite y puerto se cambian en `.env`.
+terminar la anterior. Hasta que esa ronda crea la base, la web responde 503.
+Intervalo, límite y puerto se cambian en `.env`, y también los
+[ajustes de la web](web.md#arrancarla).
 
 El comando de arriba pone la misma clave en las dos líneas; si las quieres
 distintas, escríbelas a mano. Git ignora `.env`. Compose mete la clave en el
@@ -197,18 +199,22 @@ GitHub Actions corre lo mismo y todas las pruebas de Python, también con Postgr
 
 Después corre `despliegue/prueba-local.sh`.
 
+Si una versión de Cotejo cambia la base, la web responde 503 hasta que otra orden la
+abra para escribir: `docker compose exec rondas cotejo temas`. Haz antes una copia.
+
 ## Pendiente para publicarlo
 
-Nada de esto está hecho ni contratado. Lo decide el dueño del proyecto.
+Este repositorio no trae nada de esto: lo decide y lo prepara quien publique su
+archivo.
 
 | Falta | Qué hay que decidir | Costo (**sin verificar**) |
 |---|---|---|
 | Servidor | Proveedor y país. Sin Ollama, 2 GB de RAM; con Ollama, 8 GB. Es un cálculo a partir de lo medido en el README, no una prueba | 5 a 25 USD al mes |
 | Dominio | Nombre y a nombre de quién | 10 a 20 USD al año |
-| TLS y proxy | Cuál. Debe limitar peticiones y ser lo único abierto a internet | Certificado gratis con Let's Encrypt |
+| TLS y proxy | Cuál. Debe ser lo único abierto a internet y declararse en `COTEJO_PROXY`; el límite de peticiones ya lo trae la web ([guía](web.md#publicarla)) | Certificado gratis con Let's Encrypt |
 | Copias fuera del servidor | Dónde, cifradas y quién guarda la clave | 1 a 5 USD al mes |
 | Avisos | Quién se entera si una ronda o una copia falla. Hoy solo queda en los registros | Hay opciones gratis |
-| Derechos de autor | Qué se muestra de cada nota y cómo se atiende una queja | Asesoría legal: sin estimar |
+| Quejas y datos personales | Qué contacto va en `COTEJO_CONTACTO` y [cómo se atiende una petición](correcciones.md) | Asesoría legal: sin estimar |
 
 Los montos son órdenes de magnitud escritos de memoria, sin consultar precios:
 compruébalos antes de decidir.

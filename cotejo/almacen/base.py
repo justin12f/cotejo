@@ -19,7 +19,11 @@ class SinBase(Exception):
 
 
 class BaseAntigua(Exception):
-    """A la base le faltan tablas; cualquier comando de `cotejo` las crea."""
+    """A la base le falta algo; cualquier comando de `cotejo` que la abra lo crea."""
+
+
+class Excluida(Exception):
+    """No se guarda: su dirección está en la lista de exclusión."""
 
 
 # Las que usa la web.
@@ -58,7 +62,7 @@ class Resultado(Fila):
     """Nota de un tramo de la búsqueda."""
 
     texto: str
-    en_titulo: bool  # lo buscado está en el título
+    en_titulo: bool  # lo buscado está en el título; si no, en el extracto
 
 
 @dataclass
@@ -68,8 +72,8 @@ class Medio:
     nombre: str
     notas: int  # direcciones distintas
     versiones: int
-    primera: datetime  # cuándo se vio la primera
-    ultima: datetime
+    primera: datetime | None  # cuándo se vio la primera; None si no se puede leer
+    ultima: datetime | None
 
 
 @dataclass
@@ -133,7 +137,25 @@ class Recibo:
 
 class Almacen(Protocol):
     def guardar(self, nota: Nota) -> int:
-        """Guarda la nota; si su hash es el de la última versión, devuelve ese id."""
+        """Guarda la nota; si su hash es el de la última versión, devuelve ese id.
+
+        Lanza `Excluida` si su dirección está excluida.
+        """
+
+    def excluir(self, url: str, cuando: datetime) -> list[int]:
+        """Impide volver a guardar una dirección; no borra lo que ya haya.
+
+        Devuelve los ids de las notas que siguen archivadas con ella.
+        """
+
+    def readmitir(self, url: str) -> bool:
+        """Quita una exclusión; False si no la había."""
+
+    def excluida(self, url: str) -> bool:
+        """Si la dirección está excluida, escrita de cualquier forma."""
+
+    def exclusiones(self) -> list[tuple[str, datetime]]:
+        """Hash de cada dirección excluida y desde cuándo, por antigüedad."""
 
     def versiones(self, url: str) -> list[Nota]:
         """Versiones de una URL, de la más antigua a la más nueva."""
@@ -230,14 +252,17 @@ class Almacen(Protocol):
         """Todos los recibos, por lote."""
 
     # --- Para la web
+    #
+    # Una fecha que no se puede leer llega como None y se ordena al final.
 
     def pagina(
         self, texto: str = "", *, fuente: str | None = None, antiguas: bool = False,
         limite: int = 20, desde: int = 0,
     ) -> tuple[list[Resultado], int]:
-        """Un tramo de lo que daría `buscar`, y cuántas son en total.
+        """Un tramo de las notas que contienen el texto, y cuántas son en total.
 
-        Van primero las más nuevas, salvo con `antiguas`. Sin texto las da todas.
+        Busca solo en lo que la web enseña, el título y el extracto: si no, a
+        base de búsquedas se podría ir adivinando el texto completo. Van primero las más nuevas, salvo con `antiguas`. Sin texto las da todas.
         Si el tramo está vacío, el total es 0.
         """
 
@@ -259,6 +284,7 @@ class Almacen(Protocol):
         """Historias y cuándo se vio su última nota, de la más reciente atrás.
 
         Con `antes` sigue después de esa. Cuenta medios, no si son independientes.
+        Omite las que no tienen ninguna fecha legible.
         """
 
     def miembros_de(self, historias: list[int]) -> list[Miembro]:

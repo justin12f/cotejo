@@ -398,6 +398,30 @@ def test_un_dato_ilegible_se_dice_sin_reventar(tmp_path, capsys):
     assert not (tmp_path / "s").exists()
 
 
+@pytest.mark.parametrize("formato, salida", [
+    ("atom", "no-hay"), ("jsonl", "no-hay/notas.jsonl"),
+])
+def test_sin_la_carpeta_se_dice_cual_falta(db, tmp_path, capsys, formato, salida):
+    with pytest.raises(SystemExit):
+        cli.main(["exportar", formato, "--db", db, "--salida", str(tmp_path / salida)])
+
+    error = capsys.readouterr().err
+    assert f"no existe la carpeta {tmp_path / 'no-hay'}" in error
+    assert ".tmp" not in error and "Errno" not in error
+
+
+def test_si_no_se_puede_escribir_no_cita_el_temporal(db, tmp_path, capsys, monkeypatch):
+    def falla(*_, **__):
+        raise PermissionError(13, "Permission denied", str(tmp_path / ".x.123.tmp"))
+
+    monkeypatch.setattr("cotejo.exportar.escribir.tempfile.mkstemp", falla)
+    with pytest.raises(SystemExit):
+        cli.main(["exportar", "jsonl", "--db", db, "--salida", str(tmp_path / "x")])
+
+    error = capsys.readouterr().err
+    assert str(tmp_path / "x") in error and ".tmp" not in error
+
+
 def test_comprobador_pide_algo(tmp_path):
     with pytest.raises(SystemExit):
         comprobar("--notas", tmp_path / "x")
