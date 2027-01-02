@@ -1,0 +1,17 @@
+name: Retirada de datos personales
+description: Solo para pedir un canal privado, sin dar detalles
+title: "retirada: solicito un canal privado"
+body:
+  - type: markdown
+    attributes:
+      value: >
+        **Este issue es público. No escribas nombres, URL, títulos, ids de nota ni
+        nada que identifique a una persona.** El proceso es todavía una propuesta
+        (docs/correcciones.md) y no hay plazos comprometidos.
+  - type: checkboxes
+    id: confirmo
+    attributes:
+      label: Confirmación
+      options:
+        - label: No he incluido ningún dato personal; solo pido un canal privado
+          required: true
