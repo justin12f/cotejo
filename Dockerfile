@@ -23,12 +23,17 @@ RUN mkdir /opt/obscura \
     && tar -xzf /tmp/obscura.tar.gz -C /opt/obscura --no-same-owner obscura obscura-worker
 WORKDIR /fuente
 COPY despliegue/restricciones.txt /tmp/
-# Como variable y no con -c: así también vale para setuptools, que se baja aparte.
-ENV PIP_CONSTRAINT=/tmp/restricciones.txt PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
-RUN python -m venv /opt/cotejo
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+# Nada se instala sin que coincida su suma.
+RUN python -m venv /opt/cotejo \
+    && /opt/cotejo/bin/pip install --only-binary :all: --require-hashes -r /tmp/restricciones.txt
 COPY pyproject.toml LICENSE ./
 COPY cotejo ./cotejo
-RUN /opt/cotejo/bin/pip install '.[web,postgres]'
+# Sin índice: todo sale de restricciones.txt. `pip check` no mira los extras; si
+# falta algo de la web o de Postgres lo nota prueba-local.sh.
+RUN /opt/cotejo/bin/pip install --no-index --no-deps --no-build-isolation '.[web,postgres]' \
+    && /opt/cotejo/bin/pip uninstall --yes setuptools \
+    && /opt/cotejo/bin/pip check
 
 FROM ${PYTHON}
 # Identificador fijo: los volúmenes conservan el dueño entre versiones.
