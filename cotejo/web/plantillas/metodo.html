@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% set seccion = "metodo" %}
+{% block titulo %}Método{% endblock %}
+{% block contenido %}
+<h1>Cómo funciona y qué no demuestra</h1>
+
+<h2>Qué se guarda</h2>
+<p>Un programa lee los RSS de una lista de medios, baja cada nota y guarda su texto y la hora en que la vio. Durante las primeras 48 horas vuelve a mirarla y, si el texto cambió, guarda otra versión.</p>
+<ul>
+  <li><strong>La hora fiable es cuándo la vimos.</strong> La que da el medio va aparte. Que aquí un medio salga primero no quiere decir que publicara primero.</li>
+  <li><strong>Falta lo que no se pudo ver:</strong> lo que no estaba en el RSS, lo que un medio bloqueó y lo que cambió después de las 48 horas.</li>
+</ul>
+
+<h2>Qué se enseña</h2>
+<p>El texto es de sus autores. Aquí solo sale el principio, 300 caracteres como mucho, y fragmentos cortos de lo que cambió. Para leer la nota, abre el original.</p>
+
+<h2>Historias y medios independientes</h2>
+<p>Las historias las arma un programa que compara de qué tratan los textos. Se equivoca: a veces junta temas distintos y a veces parte una historia en dos.</p>
+<p>Un medio cuenta como independiente si su texto no es copia ni casi igual a otro que ya habíamos visto en la historia. Treinta medios con el mismo cable cuentan como uno. Es una señal, no una investigación: dos textos distintos pueden salir de la misma fuente.</p>
+
+<h2>Prueba de existencia</h2>
+<p>Cada nota se sella en un lote, y cada lote lleva el hash del anterior. Así se nota si alguien cambia una nota ya sellada.</p>
+<ul>
+  <li><strong>Sí demuestra</strong> que unos datos estaban en un lote. Si el hash de ese lote se publicó fuera de aquí, también que ya existían ese día.</li>
+  <li><strong>No demuestra</strong> que las fechas escritas sean ciertas, que el medio publicara la nota ni que lo que dice sea verdad.</li>
+</ul>
+
+<h2 id="api">API</h2>
+<p>Da lo mismo que estas páginas, en JSON, sin registro y solo para leer. La descripción completa está en <a href="/api/openapi.json">/api/openapi.json</a>.</p>
+<ul class="rutas">
+  <li><code>GET /api/historias?medios=2</code> Historias recientes</li>
+  <li><code>GET /api/historias/{id}</code> Una historia y sus notas</li>
+  <li><code>GET /api/buscar?q=texto&amp;medio=nombre</code> Notas que contienen un texto</li>
+  <li><code>GET /api/notas/{id}</code> Una nota, sus versiones y qué cambió</li>
+  <li><code>GET /api/notas/{id}/prueba</code> Su prueba de existencia</li>
+  <li><code>GET /api/medios</code> Los medios del archivo</li>
+  <li><code>POST /api/comprobar</code> Comprobar una prueba</li>
+</ul>
+<p>Las fechas van en UTC. Si hay más resultados, <code>siguiente</code> trae la dirección de la página que sigue.</p>
+{% endblock %}

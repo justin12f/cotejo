@@ -39,8 +39,7 @@ errores de la ronda y no se pide nada por ellas.
 
 Las mismas que `obscura`:
 
-- robots.txt antes de abrir el navegador, y también para lo que la página pide a
-  su propio sitio o a sus subdominios.
+- robots.txt antes de abrir el navegador, y también para todo lo que pide la página.
 - Las pausas de siempre entre páginas (2 s o el `Crawl-delay`) y 60 s como mucho.
 - Se presenta como `cotejo/0.1`. Sin complementos de camuflaje:
   `navigator.webdriver` sigue diciendo que es un navegador automatizado.
@@ -52,23 +51,22 @@ Las mismas que `obscura`:
 ## Páginas hostiles
 
 - El sandbox de Chrome queda encendido y cada página usa un perfil nuevo.
-- Todo el tráfico de Chrome pasa por un proxy local del propio guion, que solo
-  conecta con lo ya aprobado y con direcciones públicas (a la IP que acaba de
-  resolver). Así no se llega a `127.0.0.1`, a la red local ni a los metadatos de
-  la nube.
+- Todo el tráfico de Chrome pasa por el mismo proxy local que usa obscura
+  (`cotejo/salida.py`): solo direcciones públicas, y solo el sitio de la página y
+  sus subdominios. Nada de terceros.
 - Solo se piden el documento, los guiones y las llamadas `fetch`/XHR, por GET.
   Nada de imágenes, estilos, marcos, formularios, ventanas, workers ni
   WebSocket.
-- Límites: 100 peticiones, 15 MiB bajados y 5 MiB de HTML por página.
+- Límites por página: 60 s, 100 peticiones, 200 conexiones, 50 MB de tráfico y
+  5 MiB de HTML.
+- Node y cada proceso de Chrome llevan el mismo tope de memoria de datos que
+  obscura (1.75 GB). Es por proceso: juntos pueden usar más.
 
 ## Límites conocidos
 
 - Un sitio que trae su texto con `POST` (algunos GraphQL) saldrá incompleto.
-- Como en obscura, a terceros (CDN y similares) no se les consulta robots.txt ni
-  se les aplican pausas propias.
+- Si el sitio carga su texto con guiones de otro dominio (un CDN), saldrá sin él.
 - Dentro de una página, las peticiones no se espacian entre sí.
-- La comprobación previa con urllib (común con obscura) no filtra direcciones
-  privadas: el proxy protege al navegador, no a esa petición.
 - Chrome manda además sus cabeceras `sec-ch-ua`, que dicen qué navegador es.
 
 ## Pruebas

@@ -7,11 +7,10 @@ import shutil
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from urllib.request import urlopen
 
 import pytest
 
-from cotejo import cortesia
+from cotejo import cortesia, descargar, red
 from cotejo.descargar import ErrorDescarga, obscura
 
 pytestmark = pytest.mark.skipif(
@@ -59,9 +58,10 @@ def sitio(monkeypatch):
         def log_message(self, *args):
             pass
 
-    monkeypatch.setattr(cortesia, "urlopen", urlopen)  # aquí, red de verdad
-    monkeypatch.setenv("OBSCURA_ALLOW_PRIVATE_NETWORK", "1")
+    monkeypatch.setattr(cortesia, "urlopen", red.urlopen)  # aquí, red de verdad
+    monkeypatch.setattr(descargar, "_OPCIONES_DE_PRUEBA", ("--allow-private-network",))
     with ThreadingHTTPServer(("127.0.0.1", 0), Manejador) as servidor:
+        monkeypatch.setattr(red, "_EXCEPCIONES_DE_PRUEBA", {servidor.server_address})
         Thread(target=servidor.serve_forever, daemon=True).start()
         servidor.pedidas, servidor.agentes = pedidas, agentes
         servidor.base = f"http://127.0.0.1:{servidor.server_port}"
@@ -96,3 +96,62 @@ def test_bloqueo_en_la_segunda_peticion(sitio):
 def test_redireccion_en_la_segunda_peticion(sitio, ruta):
     with pytest.raises(ErrorDescarga, match="otra página"):
         obscura(sitio.base + ruta)
+
+
+def pagina(guion):
+    cuerpo = NOTA.format(f"<script>{guion}</script>").encode()
+    return lambda manejador: manejador.responder(
+        cuerpo, **{"Content-Type": "text/html; charset=utf-8"}
+    )
+
+
+@pytest.fixture
+def hostil(servir, monkeypatch):
+    """Un sitio sin robots.txt, al que se le pone la página en `/nota`."""
+    monkeypatch.setattr(descargar, "_OPCIONES_DE_PRUEBA", ("--allow-private-network",))
+    sitio = servir()
+    sitio.rutas["/robots.txt"] = lambda manejador: manejador.responder(b"")
+    return sitio
+
+
+def test_la_pagina_solo_llega_a_su_propio_sitio(hostil, servir):
+    tercero, interno = servir("127.0.0.2"), servir(publico=False)
+    hostil.rutas["/nota"] = pagina(
+        "".join(
+            f"""
+            for (let i = 0; i < 50; i++) fetch('{s.base}/f' + i, {{method: 'POST'}});
+            document.body.append(Object.assign(new Image(), {{src: '{s.base}/img'}}));
+            new WebSocket('ws://{s.lugar[0]}:{s.lugar[1]}/ws');
+            """
+            for s in (tercero, interno)
+        )
+        + "fetch('/propia')"
+    )
+
+    assert "texto ñ" in obscura(f"{hostil.base}/nota")
+    assert ("GET", "/propia") in hostil.pedidas
+    assert tercero.pedidas == interno.pedidas == []
+
+
+def test_sin_la_opcion_de_prueba_no_se_abre_la_red_interna(hostil, monkeypatch):
+    monkeypatch.setattr(descargar, "_OPCIONES_DE_PRUEBA", ())
+    monkeypatch.setenv("OBSCURA_ALLOW_PRIVATE_NETWORK", "1")
+
+    with pytest.raises(ErrorDescarga, match="private"):
+        obscura(f"{hostil.base}/nota")
+
+
+@pytest.mark.parametrize(
+    "guion",
+    [
+        "document.body.append('A'.repeat(200e6))",
+        "document.body.append('A'.repeat(6e6))",
+        "const a = []; while (true) a.push({x: [1, 2, 3]})",
+    ],
+    ids=["texto", "html", "objetos"],
+)
+def test_una_pagina_que_acapara_memoria_se_abandona(hostil, tope_memoria, guion):
+    hostil.rutas["/nota"] = pagina(guion)
+
+    with pytest.raises(ErrorDescarga, match="obscura falló"):
+        obscura(f"{hostil.base}/nota")

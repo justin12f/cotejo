@@ -3,17 +3,16 @@
 Se salta sin Node, sin `npm ci` en `node/` o sin Chrome.
 """
 
-import json
+import re
 import shutil
 import subprocess
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from urllib.request import urlopen
 
 import pytest
 
-from cotejo import cortesia, navegador as modulo
+from cotejo import cortesia, navegador as modulo, red
 from cotejo.descargar import ErrorDescarga
 from cotejo.navegador import navegador
 
@@ -31,7 +30,7 @@ def guion(codigo):
     return PAGINA.format(f"<script>{codigo}</script>")
 
 
-def servir(paginas):
+def servir(paginas, direccion="127.0.0.1"):
     """Servidor local; `paginas`: ruta -> (estado, cabeceras, cuerpo)."""
     pedidas, agentes = Counter(), set()
 
@@ -55,10 +54,10 @@ def servir(paginas):
         def log_message(self, *args):
             pass
 
-    servidor = ThreadingHTTPServer(("127.0.0.1", 0), Manejador)
+    servidor = ThreadingHTTPServer((direccion, 0), Manejador)
     Thread(target=servidor.serve_forever, daemon=True).start()
     servidor.pedidas, servidor.agentes = pedidas, agentes
-    servidor.base = f"http://127.0.0.1:{servidor.server_port}"
+    servidor.base = f"http://{direccion}:{servidor.server_port}"
     return servidor
 
 
@@ -66,13 +65,15 @@ def servir(paginas):
 def sitio(monkeypatch):
     paginas = {}
     servidor, privado = servir(paginas), servir({"/nota": ok("interna")})
-    servidor.paginas, servidor.privado = paginas, privado
-    monkeypatch.setattr(cortesia, "urlopen", urlopen)  # aquí, red de verdad
-    # Solo este servidor; el otro hace de máquina de la red interna.
+    tercero = servir({}, "127.0.0.2")
+    servidor.paginas, servidor.privado, servidor.tercero = paginas, privado, tercero
+    monkeypatch.setattr(cortesia, "urlopen", red.urlopen)  # aquí, red de verdad
+    # `privado` hace de máquina de la red interna; los otros, de públicos.
     monkeypatch.setattr(
-        modulo, "PRIVADAS_PERMITIDAS", (f"127.0.0.1:{servidor.server_port}",))
+        red, "_EXCEPCIONES_DE_PRUEBA",
+        frozenset({servidor.server_address, tercero.server_address}))
     yield servidor
-    for cada in (servidor, privado):
+    for cada in (servidor, privado, tercero):
         cada.shutdown()
         cada.server_close()
 
@@ -109,8 +110,9 @@ def test_robots_tambien_vale_para_lo_que_pide_la_pagina(sitio):
     assert "/api/x" not in sitio.pedidas
 
 
-def test_no_llega_a_direcciones_privadas(sitio):
-    otro = sitio.privado.base
+@pytest.mark.parametrize("cual", ["privado", "tercero"])
+def test_no_llega_a_la_red_interna_ni_a_terceros(sitio, cual):
+    otro = getattr(sitio, cual).base
     sitio.paginas["/nota"] = ok(PAGINA.format(
         f"<img src='{otro}/img'><iframe src='{otro}/marco'></iframe>"
         f"<script src='{otro}/guion.js'></script>"
@@ -123,15 +125,14 @@ def test_no_llega_a_direcciones_privadas(sitio):
 
     navegador(f"{sitio.base}/nota")
 
-    assert sitio.privado.pedidas == {}
+    assert getattr(sitio, cual).pedidas == {}
 
 
 def test_una_pagina_privada_no_se_abre(sitio):
-    with pytest.raises(ErrorDescarga, match="privada"):
+    with pytest.raises(ErrorDescarga, match="robots|pública"):
         navegador(f"{sitio.privado.base}/nota")
 
-    # urllib ya la comprobó, como con obscura; el navegador no la pidió.
-    assert sitio.privado.pedidas == {"/robots.txt": 1, "/nota": 1}
+    assert sitio.privado.pedidas == {}
 
 
 @pytest.mark.parametrize("codigo", [
@@ -184,13 +185,11 @@ def test_un_429_a_una_peticion_de_la_pagina_es_un_error(sitio):
 
 @pytest.mark.parametrize("limite, codigo, mensaje", [
     ("MAX_HTML", "p.textContent = 'x'.repeat(5000)", "grande"),
-    ("MAX_BYTES", "fetch('/gordo')", "bytes"),
     ("MAX_PETICIONES", "for (let i = 0; i < 20; i++) fetch('/d' + i)", "peticiones"),
 ])
 def test_limites_de_tamano(sitio, monkeypatch, limite, codigo, mensaje):
     monkeypatch.setattr(modulo, limite, {"MAX_PETICIONES": 5}.get(limite, 2000))
     sitio.paginas["/nota"] = ok(guion(codigo))
-    sitio.paginas["/gordo"] = ok("x" * 50_000)
 
     with pytest.raises(ErrorDescarga, match=mensaje):
         navegador(f"{sitio.base}/nota")
@@ -204,67 +203,24 @@ def test_una_pagina_que_no_termina_se_corta_en_plazo(sitio, monkeypatch):
         navegador(f"{sitio.base}/nota")
 
 
-def test_que_direcciones_son_publicas():
-    casos = {
-        "8.8.8.8": True, "189.240.1.1": True, "2606:4700::1111": True,
-        "127.0.0.1": False, "10.1.2.3": False, "172.16.0.1": False,
-        "192.168.1.1": False, "169.254.169.254": False, "100.64.0.1": False,
-        "0.0.0.0": False, "224.0.0.1": False, "255.255.255.255": False,
-        "::1": False, "::": False, "fe80::1": False, "fd00::1": False,
-        "::ffff:127.0.0.1": False, "64:ff9b::7f00:1": False,
-        "2002:7f00:1::": False, "no-es-ip": False,
-    }
-    codigo = (
-        f"import {{ esPublica }} from {json.dumps(modulo.GUION.as_uri())};"
-        f"console.log(JSON.stringify({json.dumps(list(casos))}.map(esPublica)))"
-    )
+def test_una_pagina_que_acapara_memoria_se_abandona(sitio):
+    sitio.paginas["/nota"] = ok(guion(
+        "const a = []; while (true) a.push({x: [1, 2, 3]})"))
 
-    salida = subprocess.run(
-        ["node", "--input-type=module", "-e", codigo],
-        capture_output=True, encoding="utf-8", check=True, timeout=30,
-    ).stdout
-
-    assert dict(zip(casos, json.loads(salida))) == casos
+    with pytest.raises(ErrorDescarga, match="se cayó"):
+        navegador(f"{sitio.base}/nota")
 
 
-def test_el_proxy_solo_conecta_con_lo_aprobado_y_publico():
-    codigo = f"""
-    import {{ crearProxy }} from {json.dumps(modulo.GUION.as_uri())};
-    import http from 'node:http';
-    import net from 'node:net';
-    let tocado = 0;
-    const interno = net.createServer((c) => {{ tocado += 1; c.end(); }});
-    await new Promise((l) => interno.listen(0, '127.0.0.1', l));
-    const destino = `127.0.0.1:${{interno.address().port}}`;
-    const estados = [];
-    for (const aprobados of [new Set(), new Set([destino, `localhost:1`])]) {{
-      const proxy = crearProxy(
-        {{ aprobados, permitidas: [], maxBytes: 1000, alPasarse() {{}} }});
-      await new Promise((l) => proxy.listen(0, '127.0.0.1', l));
-      for (const [method, path] of [
-        ['GET', `http://${{destino}}/`], ['CONNECT', destino],
-        ['CONNECT', 'localhost:1'],
-      ]) {{
-        estados.push(await new Promise((l) => {{
-          const p = http.request(
-            {{ host: '127.0.0.1', port: proxy.address().port, method, path }});
-          p.on('response', (r) => l(r.statusCode));
-          p.on('connect', (r) => l(r.statusCode));
-          p.end();
-        }}));
-      }}
-      proxy.closeAllConnections(); proxy.close();
-    }}
-    console.log(JSON.stringify([estados, tocado]));
-    process.exit(0);
-    """
+def test_el_tope_de_memoria_llega_a_chrome(sitio):
+    # Pide 2.5 GB de diez en diez MB.
+    sitio.paginas["/nota"] = ok(guion(
+        "const a = []; try { while (a.length < 250)"
+        " a.push(new Uint8Array(1e7).fill(1)) } catch { }"
+        " p.textContent = `bloques ${a.length}.`"))
 
-    salida = subprocess.run(
-        ["node", "--input-type=module", "-e", codigo],
-        capture_output=True, encoding="utf-8", check=True, timeout=30,
-    ).stdout
+    html = navegador(f"{sitio.base}/nota")
 
-    assert json.loads(salida) == [[403] * 6, 0]
+    assert 0 < int(re.search(r"bloques (\d+)\.", html)[1]) < 180
 
 
 def test_una_pagina_normal_no_deja_procesos(sitio):

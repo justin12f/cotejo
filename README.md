@@ -11,8 +11,15 @@ Tiene tres capas:
 3. **Prueba de existencia:** sella las notas en una cadena de hashes, para notar
    cambios y poder demostrar que una nota ya existía.
 
-Todo corre en tu máquina; no usa servicios de pago. No hay web, API ni análisis
-de afirmaciones.
+Además, cuenta qué medio vimos primero y qué notas editó o retiró cada uno
+([docs/analisis.md](docs/analisis.md)).
+
+Todo corre en tu máquina y no usa servicios de pago, salvo `cotejo extraer`: es
+opcional, está apagado sin una clave de DeepSeek y, si lo usas, le manda texto de
+las notas y cuesta dinero. `cotejo web` abre en tu máquina unas páginas y una API
+para consultar el archivo, de solo lectura ([docs/web.md](docs/web.md)). Para
+tenerlo funcionando solo, con rondas periódicas y copias, ve
+[docs/despliegue.md](docs/despliegue.md).
 
 Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio
@@ -40,8 +47,7 @@ mira sus publicaciones.
 
 ```sh
 curl -LO https://github.com/h4ckf0r0day/obscura/releases/download/v0.3.0/obscura-x86_64-linux.tar.gz
-curl -LO https://github.com/h4ckf0r0day/obscura/releases/download/v0.3.0/SHA256SUMS
-grep ' obscura-x86_64-linux.tar.gz$' SHA256SUMS | sha256sum -c
+echo 'ec768f4ebe0148c32985e62114397a86974691e9f0364d14b24057aab4df1bdd  obscura-x86_64-linux.tar.gz' | sha256sum -c
 mkdir -p ~/.local/bin
 tar -xzf obscura-x86_64-linux.tar.gz -C ~/.local/bin   # ~/.local/bin en tu PATH
 obscura --version
@@ -170,7 +176,7 @@ del anterior. `verificar` recalcula todo desde las notas, dice qué nota se alte
 o se borró y sale con código 1. **El autor no se sella:** si cambia, no se nota.
 La prueba no lleva el texto, solo su SHA-256.
 
-**Anclar es manual; Cotejo no publica nada.** La cadena vive en tu misma base:
+**Cotejo no publica ningún hash por su cuenta.** La cadena vive en tu misma base:
 quien la controle puede cambiar una nota y rehacer los lotes desde el suyo, o
 quitar los últimos, sin que `verificar` lo note. Para que cuente ante terceros:
 
@@ -181,6 +187,10 @@ quitar los últimos, sin que `verificar` lo note. Para que cuente ante terceros:
 
 Quien solo tiene el archivo de una prueba necesita que se haya publicado el hash
 **del lote de esa nota**: la prueba no incluye los lotes posteriores.
+
+También está preparado, y apagado, anclar los lotes en Bitcoin con OpenTimestamps.
+Solo publica si se lo confirmas y le das el servidor, no se puede deshacer y no se
+ha probado con un servidor real. Lee antes [docs/anclaje.md](docs/anclaje.md).
 
 Qué demuestra y qué no:
 
@@ -207,12 +217,29 @@ fuera el texto. Revisa la versión antes de afirmar que un medio cambió algo.
 - Antes de pedir un RSS o una nota consulta el `robots.txt` del servidor, una vez
   por ronda. Si no puede leerlo (salvo un 404), no pide nada.
 - Entre el final de una petición a un servidor y la siguiente espera 2 segundos, o
-  lo que pida `Crawl-delay` si es más, sin tope. Una redirección se sigue sin
-  pausa, y el `robots.txt` de su destino se consulta después.
+  lo que pida `Crawl-delay` si es más, hasta 60. A un sitio que pida más de 60 no
+  se le visita: queda un aviso en `errores`. Una redirección se sigue sin pausa, y
+  el `robots.txt` de su destino se consulta después.
 - Cada nota son dos peticiones de la página: una comprobación y la de Obscura.
 - Obscura es un navegador: al abrir la página pide **por su cuenta**, seguidos y
-  sin consultar `robots.txt`, sus guiones, estilos, imágenes y marcos, también a
-  servidores de terceros. Todo va identificado como `cotejo/0.1`.
+  sin consultar `robots.txt`, sus guiones, estilos, imágenes y marcos. Todo va
+  identificado como `cotejo/0.1` y solo llega al servidor de la página, sus
+  subdominios o su dominio superior. Lo de terceros no se pide: si una página
+  necesita un guion ajeno para mostrar el texto, ese texto falta.
+
+### Topes
+
+Lo que se baja no es de fiar, así que cada paso tiene un límite. Lo que lo pasa
+queda en `errores` y la ronda sigue.
+
+| Qué | Límite |
+|---|---|
+| Direcciones | Solo públicas, también en redirecciones; se ignoran los proxies del entorno |
+| Una petición de Cotejo | 60 s en total |
+| Un RSS | 5 MB y sus primeros 500 enlaces |
+| Una página en Obscura | 60 s, 5 millones de caracteres, 200 conexiones, 50 MB de tráfico y unos 700 MB de memoria |
+| Limpiar una página o leer un RSS | 30 s y 512 MB, en un proceso aparte |
+| Un medio en una ronda | 200 intentos de notas nuevas y 30 min, más otros 30 min de revisitas |
 
 ## Postgres (opcional)
 
@@ -244,7 +271,7 @@ conexión: revísala antes de compartirla.
 ## Pruebas
 
 ```sh
-pip install '.[dev]'
+pip install '.[dev,web]'      # sin `web` se saltan las pruebas de la web
 pytest
 ```
 
@@ -253,7 +280,7 @@ No salen a internet. Las que usan Obscura lo prueban contra un servidor en
 con un usuario que pueda crear la extensión `vector`:
 
 ```sh
-pip install '.[dev,postgres]'
+pip install '.[dev,web,postgres]'
 COTEJO_TEST_PG='postgresql://usuario:contraseña@localhost/pruebas' pytest
 ```
 
@@ -315,8 +342,11 @@ escala; es Python puro y su costo crece con el archivo.
 
 ## Medios en la prueba
 
-De los 15 de `fuentes.toml`, 14 dieron notas en la primera ronda. Ninguna página
-descargada quedó sin texto.
+`fuentes.toml` tiene ahora 21 medios. Esta prueba es anterior y se hizo con 15:
+14 dieron notas en la primera ronda y ninguna página descargada quedó sin texto.
+Después se quitó La Jornada y se añadieron siete medios regionales; de cada uno
+se ha guardado una sola nota de prueba. El registro, con los medios que quedaron
+fuera y por qué, está en [docs/fuentes.md](docs/fuentes.md).
 
 | Medio | Notas (dos rondas) | Observaciones |
 |---|---|---|
@@ -328,7 +358,7 @@ descargada quedó sin texto.
 | Contralínea | 6 | Todo su RSS |
 | Pie de Página | 4 | Respondió 429 (demasiadas peticiones), también al RSS en la ronda 2 |
 | Quinto Elemento Lab | 3 | Su RSS traía páginas de prueba («Testing embed»); de cada una sale solo la entradilla, unos 500 caracteres |
-| La Jornada | 0 | Respondió 403 a las notas; se respeta |
+| La Jornada | 0 | Respondió 403 a las notas; se respeta. Ya no está en la lista |
 
 Ninguna URL quedó guardada dos veces. En esta muestra, «huachicol» salió en 7
 notas de **dos** medios (MCCI y Expansión Política), varias solo de pasada.

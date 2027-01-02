@@ -6,19 +6,39 @@ robots.txt: de eso se encarga `cortesia` antes de cada petición.
 """
 
 import json
+import os
 import re
+import resource
 import string
 import subprocess
+import threading
+from collections import deque
 from collections.abc import Callable
 from urllib.error import HTTPError
 from urllib.parse import quote, unquote, urlsplit
 
 from cotejo.cortesia import AGENTE, ErrorDescarga, abrir, exigir_permiso, turno
 from cotejo.descubrir import normalizar
+from cotejo.limpiar import MAXIMO_HTML
+from cotejo.salida import proxy
 
 ESPERA_SEGUNDOS = 60
 
-HTML = "document.documentElement.outerHTML"
+# Memoria de datos de obscura. Al arrancar ya reserva 1.1 GB, casi sin usarlos:
+# a la página le quedan unos 700 MB.
+MEMORIA = 1792 * 1024**2
+# La página controla su JavaScript: la salida se limita también al leerla.
+MAXIMO_SALIDA = 40_000_000
+# Solo para las pruebas, que lo ponen con monkeypatch.
+_OPCIONES_DE_PRUEBA: tuple[str, ...] = ()
+
+HTML = f"""
+(() => {{
+  const html = document.documentElement.outerHTML;
+  if (html.length > {MAXIMO_HTML}) throw new Error("la página es demasiado grande");
+  return html;
+}})()
+"""
 # Termina cuando el HTML lleva segundo y medio sin cambiar, o a los 5 segundos.
 ESPERAR_HTML_ESTABLE = """
 new Promise(listo => {
@@ -46,18 +66,17 @@ def _es_web(url: str) -> bool:
     return url.lower().startswith(("http://", "https://"))
 
 
+def _mismo_sitio(uno: str, otro: str) -> bool:
+    """Si dos servidores son el mismo, o uno es subdominio del otro."""
+    a, b = (servidor.removeprefix("www.") for servidor in (uno, otro))
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
 def _misma_pagina(una: str, otra: str) -> bool:
     """Si dos URL solo difieren en esquema, subdominio, rastreo o `/` final."""
     a, b = (urlsplit(normalizar(url)) for url in (una, otra))
-    sitio_a, sitio_b = (
-        (partes.hostname or "").removeprefix("www.") for partes in (a, b)
-    )
     return (
-        (
-            sitio_a == sitio_b
-            or sitio_a.endswith("." + sitio_b)
-            or sitio_b.endswith("." + sitio_a)
-        )
+        _mismo_sitio(a.hostname or "", b.hostname or "")
         and unquote(a.path).rstrip("/") == unquote(b.path).rstrip("/")
         and unquote(a.query) == unquote(b.query)
     )
@@ -121,6 +140,67 @@ def _leer(salida: str) -> dict[int, str]:
     return textos
 
 
+def _entorno() -> dict[str, str]:
+    """El de Cotejo, sin su configuración ni lo que abriría otra salida a la red."""
+    return {
+        nombre: valor
+        for nombre, valor in os.environ.items()
+        if not nombre.startswith("COTEJO_")
+        and not nombre.upper().endswith("_PROXY")
+        and nombre != "OBSCURA_ALLOW_PRIVATE_NETWORK"
+    }
+
+
+def _ejecutar(comando: list[str], entrada: str) -> subprocess.CompletedProcess:
+    """Como `subprocess.run`, con tope de memoria y de salida."""
+    proceso = subprocess.Popen(
+        comando,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=_entorno(),
+    )
+    vencido = threading.Event()
+
+    def cortar() -> None:
+        vencido.set()
+        proceso.kill()
+
+    alarma = threading.Timer(ESPERA_SEGUNDOS, cortar)
+    # De los avisos solo interesa el final; hay que leerlos para que no se atasque.
+    avisos: deque[bytes] = deque(maxlen=2)
+    lector = threading.Thread(
+        target=lambda: avisos.extend(iter(lambda: proceso.stderr.read1(4096), b"")),
+        daemon=True,
+    )
+    with proceso:
+        try:
+            # Antes de darle la página: hasta entonces no corre nada ajeno.
+            resource.prlimit(proceso.pid, resource.RLIMIT_DATA, (MEMORIA, MEMORIA))
+            alarma.start()
+            lector.start()
+            try:
+                proceso.stdin.write(entrada.encode())
+                proceso.stdin.close()
+            except BrokenPipeError:
+                pass  # murió antes de leer: lo dirá su código
+            salida = proceso.stdout.read(MAXIMO_SALIDA + 1)
+            if len(salida) > MAXIMO_SALIDA:
+                raise ValueError("obscura devolvió demasiados datos")
+            codigo = proceso.wait()
+        finally:
+            alarma.cancel()
+            proceso.kill()
+            if lector.ident is not None:
+                lector.join()
+    if vencido.is_set():
+        raise subprocess.TimeoutExpired(comando, ESPERA_SEGUNDOS)
+    return subprocess.CompletedProcess(
+        comando, codigo, salida.decode("utf-8", "replace"),
+        b"".join(avisos).decode("utf-8", "replace"),
+    )
+
+
 def _navegar(url: str) -> tuple[int, str, str]:
     """Estado HTTP, URL final y HTML de la página que cargó obscura."""
     mensajes = [
@@ -144,14 +224,12 @@ def _navegar(url: str) -> tuple[int, str, str]:
         _llamada(LEER_PETICIONES, "browser_network_requests"),
     ]
     try:
-        with turno(url):
-            proceso = subprocess.run(
-                ["obscura", "mcp", "--user-agent", AGENTE],
-                input="".join(json.dumps(mensaje) + "\n" for mensaje in mensajes),
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=ESPERA_SEGUNDOS,
+        sitio = urlsplit(url).hostname or ""
+        with turno(url), proxy(lambda otro: _mismo_sitio(otro, sitio)) as salida:
+            proceso = _ejecutar(
+                ["obscura", "mcp", "--user-agent", AGENTE, "--proxy", salida,
+                 *_OPCIONES_DE_PRUEBA],
+                "".join(json.dumps(mensaje) + "\n" for mensaje in mensajes),
             )
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         raise ErrorDescarga(f"{url}: no se pudo bajar: {error}") from error

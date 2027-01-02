@@ -1,0 +1,121 @@
+# Cotejo en tu máquina: Postgres, web y rondas periódicas. Guía: docs/despliegue.md
+# No es una configuración de producción: no hay TLS ni proxy.
+#
+#   cp .env.example .env    # y llena las claves
+#   docker compose up -d --build
+
+# Límites de memoria por omisión: 4.6 GB entre los cuatro servicios.
+# Se cambian en .env (COTEJO_MEM_* y COTEJO_CPU_*).
+
+name: cotejo
+
+x-cotejo: &cotejo
+  image: ${COTEJO_IMAGEN:-cotejo:local}
+  build: .
+  init: true
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+x-base: &base
+  COTEJO_DB: postgresql://cotejo:${COTEJO_PG_CLAVE:?copia .env.example a .env y llena las claves}@postgres/cotejo
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copia .env.example a .env y llena las claves}
+      COTEJO_PG_CLAVE: ${COTEJO_PG_CLAVE:?copia .env.example a .env y llena las claves}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./despliegue/postgres-inicio.sh:/docker-entrypoint-initdb.d/10-cotejo.sh:ro
+    mem_limit: ${COTEJO_MEM_POSTGRES:-768m}
+    memswap_limit: ${COTEJO_MEM_POSTGRES:-768m}  # igual a la memoria: sin intercambio
+    cpus: ${COTEJO_CPU_POSTGRES:-0.5}
+    networks: [datos]
+    healthcheck:
+      # Por TCP: mientras se inicializa, Postgres solo atiende el socket local.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "cotejo", "-d", "cotejo"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  web:
+    <<: *cotejo
+    command: [cotejo, web, --host, 0.0.0.0, --puerto, "8000"]
+    environment:
+      <<: *base
+    ports:
+      - "127.0.0.1:${COTEJO_PUERTO:-8000}:8000"
+    networks: [datos, frente]
+    mem_limit: ${COTEJO_MEM_WEB:-384m}
+    memswap_limit: ${COTEJO_MEM_WEB:-384m}  # igual a la memoria: sin intercambio
+    cpus: ${COTEJO_CPU_WEB:-0.5}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/salud', timeout=4)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  rondas:
+    <<: *cotejo
+    command: [rondas.sh]
+    environment:
+      <<: *base
+      COTEJO_INTERVALO: ${COTEJO_INTERVALO:-21600}
+      COTEJO_LIMITE: ${COTEJO_LIMITE:-20}
+      COTEJO_MAX_SEGUNDOS: ${COTEJO_MAX_SEGUNDOS:-10800}
+    volumes:
+      - ./fuentes.toml:/app/fuentes.toml:ro
+      - estado:/estado
+    networks: [datos, salida]
+    mem_limit: ${COTEJO_MEM_RONDAS:-1280m}
+    memswap_limit: ${COTEJO_MEM_RONDAS:-1280m}  # igual a la memoria: sin intercambio
+    cpus: ${COTEJO_CPU_RONDAS:-1.0}
+
+  # Opcional: docker compose --profile ollama up -d
+  # Cotejo solo busca Ollama en 127.0.0.1, así que comparte la red de `rondas`.
+  # Nadie más puede alcanzarlo.
+  ollama:
+    image: ollama/ollama:0.40.26@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+    profiles: [ollama]
+    restart: unless-stopped
+    network_mode: "service:rondas"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NUM_PARALLEL: 1
+      OLLAMA_MAX_LOADED_MODELS: 1
+    volumes:
+      - ollama:/root/.ollama
+    mem_limit: ${COTEJO_MEM_OLLAMA:-2304m}
+    memswap_limit: ${COTEJO_MEM_OLLAMA:-2304m}  # igual a la memoria: sin intercambio
+    cpus: ${COTEJO_CPU_OLLAMA:-1.0}
+
+networks:
+  datos:
+    internal: true  # Postgres no sale a internet ni se publica
+  salida:
+  frente:
+    driver_opts:
+      # Se puede publicar el puerto, pero la web no sale a internet.
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  postgres:
+  estado:
+  ollama:

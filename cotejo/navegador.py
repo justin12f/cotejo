@@ -1,12 +1,13 @@
 """Descarga con Chrome (Node y Puppeteer), para sitios que obscura no pinta.
 
 Opcional: solo lo usan las fuentes con `descargador = "navegador"`. Sigue las
-mismas reglas que `descargar.obscura`: robots.txt, pausas, `cotejo/0.1` y
-ningún intento de sortear un bloqueo. Ver docs/navegador.md.
+mismas reglas que `descargar.obscura`: robots.txt, pausas, `cotejo/0.1`, la misma
+salida a la red, el mismo tope de memoria y ningún intento de sortear un bloqueo. Ver docs/navegador.md.
 """
 
 import json
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -15,7 +16,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from cotejo.cortesia import AGENTE, ErrorDescarga, exigir_permiso, turno
-from cotejo.descargar import ESPERA_SEGUNDOS, _comprobar, _es_web
+from cotejo.descargar import (
+    ESPERA_SEGUNDOS, MAXIMO_SALIDA, MEMORIA, _comprobar, _entorno, _es_web,
+    _mismo_sitio,
+)
+from cotejo.salida import proxy
 
 GUION = Path(__file__).resolve().parent.parent / "node" / "navegar.mjs"
 DEPENDENCIAS = GUION.parent / "node_modules" / "puppeteer-core"
@@ -24,11 +29,8 @@ NAVEGADORES = (
     "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
 )
 
-MAX_BYTES = 15 * 1024 * 1024  # todo lo que baja una página
 MAX_HTML = 5 * 1024 * 1024  # el HTML ya pintado
 MAX_PETICIONES = 100
-# Servidores privados a los que sí se puede llegar. Solo para las pruebas.
-PRIVADAS_PERMITIDAS: tuple[str, ...] = ()
 
 
 def buscar_chrome() -> str | None:
@@ -50,32 +52,28 @@ def _requisitos(url: str) -> str:
     return chrome
 
 
-def _mismo_sitio(una: str, otra: str) -> bool:
-    a, b = (
-        (urlsplit(url).hostname or "").removeprefix("www.") for url in (una, otra)
-    )
-    return a == b or a.endswith("." + b) or b.endswith("." + a)
+def _permitida(url: str, pagina: str) -> bool:
+    """Si la página puede pedir `url`: solo a su propio sitio y según robots.txt."""
+    try:
+        servidor, sitio = (urlsplit(cada).hostname or "" for cada in (url, pagina))
+        if not _mismo_sitio(servidor, sitio):
+            return False
+        exigir_permiso(url)
+    except Exception:
+        return False
+    return True
 
 
-def _permiso(url: str, pagina: str) -> dict:
-    """Si la página puede pedir `url`. A terceros no se les mira robots.txt."""
-    mismo = _mismo_sitio(url, pagina)
-    permitida = True
-    if mismo:
-        try:
-            exigir_permiso(url)
-        except Exception:
-            permitida = False
-    return {"permitida": permitida, "mismoSitio": mismo}
+def _conversar(url: str, trabajo: dict, aprobados: set[str]) -> dict:
+    """Ejecuta el guion, contesta sus preguntas y devuelve su resultado.
 
-
-def _conversar(url: str, trabajo: dict) -> dict:
-    """Ejecuta el guion, contesta sus preguntas y devuelve su resultado."""
+    En `aprobados` quedan los servidores a los que el proxy deja llegar.
+    """
     vencido = threading.Event()
     with tempfile.TemporaryFile() as errores:
         proceso = subprocess.Popen(
             ORDEN, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errores,
-            encoding="utf-8", errors="replace",
+            encoding="utf-8", errors="replace", env=_entorno(),
         )
 
         def cortar() -> None:
@@ -93,12 +91,17 @@ def _conversar(url: str, trabajo: dict) -> dict:
         alarma = threading.Timer(ESPERA_SEGUNDOS, cortar)
         alarma.start()
         try:
+            # Antes de darle la página. Chrome lo hereda: vale para cada proceso.
+            resource.prlimit(proceso.pid, resource.RLIMIT_DATA, (MEMORIA, MEMORIA))
             enviar(trabajo)
-            for linea in proceso.stdout:
+            while linea := proceso.stdout.readline(MAXIMO_SALIDA):
                 mensaje = json.loads(linea)
                 if "permiso" not in mensaje:
                     return mensaje
-                enviar(_permiso(mensaje["permiso"], url))
+                permitida = _permitida(mensaje["permiso"], url)
+                if permitida:
+                    aprobados.add(urlsplit(mensaje["permiso"]).hostname)
+                enviar({"permitida": permitida})
             proceso.wait()
         finally:
             alarma.cancel()
@@ -124,20 +127,19 @@ def navegador(url: str) -> str:
     chrome = _requisitos(url)
     final = _comprobar(url)  # robots.txt, estado HTTP y redirecciones
 
+    aprobados: set[str] = set()
     trabajo = {
         "url": final,
         "agente": AGENTE,
         "chrome": chrome,
         # Menos que la alarma, para que el guion alcance a cerrar Chrome.
         "plazoMs": int(ESPERA_SEGUNDOS * 800),
-        "maxBytes": MAX_BYTES,
         "maxHtml": MAX_HTML,
         "maxPeticiones": MAX_PETICIONES,
-        "permitidas": list(PRIVADAS_PERMITIDAS),
     }
     try:
-        with turno(final):
-            resultado = _conversar(final, trabajo)
+        with turno(final), proxy(aprobados.__contains__) as salida:
+            resultado = _conversar(final, trabajo | {"proxy": salida}, aprobados)
         error = resultado.get("error")
         estado = resultado.get("estado")
         if error is not None:

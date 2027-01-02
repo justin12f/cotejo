@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "piezas.html" as p %}
+{% set seccion = "buscar" %}
+{% block titulo %}{{ "«" ~ q ~ "»" if q else "Notas de " ~ medio if medio else "Buscar" }}{% endblock %}
+{% block contenido %}
+<h1>{{ "Notas de " ~ medio if medio and not q else "Buscar notas" }}</h1>
+{% call p.buscador(q, medio) %}
+  <div class="filtros">
+    <div>
+      <label for="medio">Medio</label>
+      <select id="medio" name="medio">
+        <option value="">Todos</option>
+        {% if medio and medio not in nombres %}<option selected>{{ medio }}</option>{% endif %}
+        {% for nombre in nombres %}
+        <option{% if nombre == medio %} selected{% endif %}>{{ nombre }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="orden">Orden</label>
+      <select id="orden" name="orden">
+        <option value="recientes">Recientes primero</option>
+        <option value="antiguas"{% if orden == "antiguas" %} selected{% endif %}>Antiguas primero</option>
+      </select>
+    </div>
+  </div>
+  <p class="datos">Busca el texto tal cual: distingue acentos, pero no mayúsculas.</p>
+{% endcall %}
+{% if notas %}
+<h2 class="datos">{{ p.cuantos(total, "nota", "notas") }}{% if q %} con «{{ q }}»{% endif %}{% if medio %} de {{ medio }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}</h2>
+<ol class="lista">
+{% for n in notas %}
+  <li>
+    <p class="medio">{{ n.medio }} <span class="datos">{{ p.hora(n.visto_en) }}</span></p>
+    <h3><a href="/nota/{{ n.id }}">{{ p.titulo(n.titulo) }}</a></h3>
+    {% if n.extracto %}<p class="extracto-corto">{{ n.extracto }}</p>{% endif %}
+    {{ p.relacion(n) }}
+    {% if n.coincide_en == "texto" %}<span class="marca-nota">Coincide en el texto</span>{% endif %}
+  </li>
+{% endfor %}
+</ol>
+{% elif pagina > 1 %}
+<p class="vacio">La búsqueda no llega hasta esta página.</p>
+{% elif q or medio %}
+<p class="vacio">Ninguna nota{% if q %} contiene «{{ q }}»{% endif %}{% if medio %} de {{ medio }}{% endif %}. Prueba con menos palabras o revisa los acentos.</p>
+{% else %}
+<p class="vacio">El archivo todavía está vacío.</p>
+{% endif %}
+{{ p.paginas(siguiente, con("/buscar", q=q, medio=medio, orden=orden if orden == "antiguas" else None), pagina > 1, "Más notas") }}
+{% endblock %}
