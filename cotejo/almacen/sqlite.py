@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cotejo.almacen.base import (
-    INICIO, SEGUNDOS_LECTURA, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
+    SEGUNDOS_LECTURA, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
     Resultado, SinBase, SinVectores, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
@@ -426,10 +426,12 @@ class AlmacenSQLite:
     ) -> tuple[list[Resultado], int]:
         buscado = texto.casefold()
         en_titulo, en_texto = "instr(plegar(titulo), ?) > 0", "instr(plegar(texto), ?) > 0"
-        filtros, valores = [], [buscado]
+        filtros, valores = [], []
         if buscado:
             filtros.append(f"({en_titulo} OR {en_texto})")
-            valores += [buscado, buscado]
+            valores += [buscado] * 3
+        else:
+            en_titulo = "FALSE"
         if fuente is not None:
             filtros.append("fuente = ?")
             valores.append(fuente)
@@ -440,8 +442,8 @@ class AlmacenSQLite:
             f" FROM notas {donde}),"
             " tramo AS (SELECT * FROM coincidentes"
             f" ORDER BY visto_en {orden}, id {orden} LIMIT ? OFFSET ?)"
-            f" SELECT {FILA}, substr(n.texto, 1, {INICIO}), length(n.texto),"
-            " t.en_titulo, (SELECT count(*) FROM coincidentes)"
+            f" SELECT {FILA}, n.texto, t.en_titulo,"
+            " (SELECT count(*) FROM coincidentes)"
             f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
             f" ORDER BY n.visto_en {orden}, n.id {orden}",
             (*valores, limite, desde),
@@ -449,7 +451,7 @@ class AlmacenSQLite:
         total = filas[0][-1] if filas else 0
         return [
             Resultado(id, url, medio, titulo, datetime.fromisoformat(visto), *resto,
-                      bool(buscado and hallado))
+                      bool(hallado))
             for id, url, medio, titulo, visto, *resto, hallado, _ in filas
         ], total
 

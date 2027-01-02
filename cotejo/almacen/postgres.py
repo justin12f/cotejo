@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 
 from cotejo.almacen.base import (
-    INICIO, SEGUNDOS_LECTURA, TABLAS, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
+    SEGUNDOS_LECTURA, TABLAS, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
     Resultado, SinVectores, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
@@ -440,10 +440,12 @@ class AlmacenPostgres:
     ) -> tuple[list[Resultado], int]:
         buscado = texto.casefold()
         en_titulo, en_texto = "strpos(titulo_plegado, %s) > 0", "strpos(texto_plegado, %s) > 0"
-        filtros, valores = [], [buscado]
+        filtros, valores = [], []
         if buscado:
             filtros.append(f"({en_titulo} OR {en_texto})")
-            valores += [buscado, buscado]
+            valores += [buscado] * 3
+        else:
+            en_titulo = "FALSE"
         if fuente is not None:
             filtros.append("fuente = %s")
             valores.append(fuente)
@@ -454,8 +456,8 @@ class AlmacenPostgres:
             f" FROM notas {donde}),"
             " tramo AS (SELECT * FROM coincidentes"
             f" ORDER BY visto_en {orden}, id {orden} LIMIT %s OFFSET %s)"
-            f" SELECT {FILA}, substr(n.texto, 1, {INICIO}), length(n.texto),"
-            " t.en_titulo, (SELECT count(*) FROM coincidentes)"
+            f" SELECT {FILA}, n.texto, t.en_titulo,"
+            " (SELECT count(*) FROM coincidentes)"
             f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
             f" ORDER BY n.visto_en {orden}, n.id {orden}",
             (*valores, limite, desde),
@@ -463,7 +465,7 @@ class AlmacenPostgres:
         total = filas[0][-1] if filas else 0
         return [
             Resultado(id, url, medio, titulo, _utc(visto), *resto,
-                      bool(buscado and hallado))
+                      bool(hallado))
             for id, url, medio, titulo, visto, *resto, hallado, _ in filas
         ], total
 

@@ -25,8 +25,6 @@ class BaseAntigua(Exception):
 TABLAS = ("notas", "enlaces", "temas", "lotes", "hojas")
 # Una consulta de la web no puede durar más.
 SEGUNDOS_LECTURA = 10
-# Del texto de una nota, `pagina` solo lee el principio.
-INICIO = 301
 
 
 def revisar_tablas(hay: set[str]) -> None:
@@ -56,10 +54,9 @@ class Fila:
 
 @dataclass
 class Resultado(Fila):
-    """Nota de una lista, sin el texto entero."""
+    """Nota de un tramo de la búsqueda."""
 
-    inicio: str  # los primeros caracteres del texto
-    largo: int  # caracteres de todo el texto
+    texto: str
     en_titulo: bool  # lo buscado está en el título
 
 

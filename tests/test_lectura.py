@@ -146,15 +146,6 @@ def test_pagina_busca_como_buscar_y_filtra_por_medio(almacen):
     assert almacen.pagina("única", fuente="otro") == ([], 0)
 
 
-def test_pagina_da_solo_el_inicio_del_texto(almacen):
-    guardar(almacen, "a", texto="ñ" * 5000)
-
-    (fila,), _ = almacen.pagina()
-
-    assert fila.largo == 5000
-    assert set(fila.inicio) == {"ñ"} and len(fila.inicio) < 400
-
-
 def test_fila_con_versiones_y_enlace(almacen):
     original = guardar(almacen, "o")
     primera = guardar(almacen, "a", version="1", hora=1)
