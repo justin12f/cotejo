@@ -1,10 +1,16 @@
 """Interfaz común de los almacenes."""
 
+from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
 from cotejo.modelos import Nota
+
+
+class SinVectores(Exception):
+    """No se rehace la agrupación: ninguna nota tiene vector del modelo actual."""
 
 
 @dataclass
@@ -21,6 +27,50 @@ class Fila:
     version: int  # 1 es la primera que se guardó de esa URL
     versiones: int  # cuántas hay de esa URL
     primera_id: int  # id de la versión 1
+
+
+@dataclass
+class Miembro(Fila):
+    """Nota de una historia."""
+
+    historia: int
+    puntaje: float | None  # None si la abrió o si siguió a su original
+    asignada_en: datetime
+
+
+@dataclass
+class NotaTema:
+    """Lo que se necesita de una nota para agruparla."""
+
+    id: int
+    primera_id: int  # id de la versión 1 de su URL
+    original_id: int | None
+    visto_en: datetime
+    tiene_vector: bool  # del modelo actual
+    historia: int | None
+    vector: list[float] | None = None  # se lee aparte, con `vectores_de`
+
+
+@dataclass
+class Lote:
+    """Notas selladas juntas. Los hashes van en hexadecimal."""
+
+    lote: int  # 1, 2, 3...
+    anterior: str | None  # hash del lote anterior; None en el primero
+    raiz: str  # del árbol de Merkle de sus hojas
+    hojas: int  # cuántas
+    sellado_en: str  # texto: entra tal cual en el hash
+    hash: str  # de todo lo anterior
+
+
+@dataclass
+class Hoja:
+    """Una nota dentro de su lote."""
+
+    id: int  # de la nota
+    lote: int
+    posicion: int  # desde 0
+    hoja: str  # hash de la nota al sellarla
 
 
 class Almacen(Protocol):
@@ -45,6 +95,12 @@ class Almacen(Protocol):
     def vectores_recientes(self, dias: int) -> list[tuple[int, list[float]]]:
         """Vectores del modelo actual de las notas vistas en los últimos `dias` días."""
 
+    def sin_vector(self) -> list[int]:
+        """Notas sin vector del modelo actual, de la más nueva a la más vieja."""
+
+    def texto_de(self, id: int) -> str:
+        """El texto de una nota."""
+
     def marcar_visto(self, id: int, cuando: datetime) -> None:
         """Anota la última visita a la URL de la nota."""
 
@@ -56,6 +112,58 @@ class Almacen(Protocol):
 
     def historia(self, texto: str) -> list[Fila]:
         """Como `buscar`, más las otras versiones de cada URL que coincide."""
+
+    def agrupando(self, rehacer: bool) -> AbstractContextManager[list[NotaTema]]:
+        """Todas las notas, sin vectores, en orden de captura y en una transacción.
+
+        Nadie más agrupa hasta salir; si sale con un error no queda nada. Con
+        `rehacer` primero borra lo asignado; si ninguna nota tiene vector del
+        modelo actual lanza `SinVectores` y no borra nada.
+        """
+
+    def vectores_de(self, ids: list[int]) -> dict[int, list[float]]:
+        """Vectores del modelo actual de esas notas."""
+
+    def asignar_tema(
+        self, id: int, historia: int, puntaje: float | None, cuando: datetime
+    ) -> None:
+        """Pone una nota en una historia. Solo dentro de `agrupando`."""
+
+    def miembros(self, historia: int | None = None) -> list[Miembro]:
+        """Notas agrupadas (de una historia o de todas), por `visto_en`."""
+
+    def sellando(self) -> AbstractContextManager[None]:
+        """Transacción para sellar: nadie más sella hasta salir.
+
+        Si sale con un error no queda nada.
+        """
+
+    def leyendo(self) -> AbstractContextManager[None]:
+        """Transacción en la que todas las lecturas ven el mismo momento."""
+
+    def nota(self, id: int) -> Nota | None:
+        """Una nota; ValueError si alguna de sus fechas no se puede leer."""
+
+    def notas(self, selladas: bool) -> Iterator[tuple[int, Nota | None]]:
+        """Notas ya selladas, o por sellar, por id; None si no se puede leer.
+
+        Las va leyendo: consumir entero, dentro de `sellando` o `leyendo`.
+        """
+
+    def cuantas_sin_sellar(self) -> int:
+        """Notas que no están en ningún lote."""
+
+    def agregar_lote(self, lote: Lote, hojas: list[tuple[int, str]]) -> None:
+        """Guarda un lote y sus (id de nota, hoja). Solo dentro de `sellando`."""
+
+    def lotes(self) -> list[Lote]:
+        """Todos los lotes, del primero al último."""
+
+    def hojas(self, lote: int | None = None) -> Iterator[Hoja]:
+        """Hojas de un lote o de todos, por lote y posición."""
+
+    def hoja_de(self, id: int) -> Hoja | None:
+        """La hoja de una nota, aunque la nota ya no esté."""
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         """Guarda un error de captura."""

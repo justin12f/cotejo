@@ -2,10 +2,12 @@
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cotejo.almacen.base import Fila
+from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, SinVectores
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -43,7 +45,33 @@ CREATE TABLE IF NOT EXISTS errores (
     fuente TEXT NOT NULL,
     mensaje TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS temas (
+    id INTEGER PRIMARY KEY REFERENCES notas (id),
+    historia INTEGER NOT NULL REFERENCES notas (id),
+    puntaje REAL,
+    asignada_en TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS temas_historia ON temas (historia);
+-- Sin REFERENCES: lo sellado debe sobrevivir al borrado de una nota, y a quien
+-- cambie la base a mano lo delata `verificar`.
+CREATE TABLE IF NOT EXISTS lotes (
+    lote INTEGER PRIMARY KEY,
+    anterior TEXT,
+    raiz TEXT NOT NULL,
+    hojas INTEGER NOT NULL,
+    sellado_en TEXT NOT NULL,
+    hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hojas (
+    id INTEGER PRIMARY KEY,
+    lote INTEGER NOT NULL,
+    posicion INTEGER NOT NULL,
+    hoja TEXT NOT NULL,
+    UNIQUE (lote, posicion)
+);
 """
+COLUMNAS = "url, fuente, titulo, texto, autor, fecha_declarada, visto_en, hash"
+SELLADA = "EXISTS (SELECT 1 FROM hojas WHERE hojas.id = notas.id)"
 
 
 def _utc(fecha: datetime) -> str:
@@ -51,10 +79,26 @@ def _utc(fecha: datetime) -> str:
     return fecha.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
+def _nota(fila: tuple) -> Nota:
+    """De las COLUMNAS a una Nota."""
+    url, fuente, titulo, texto, autor, declarada, visto, h = fila
+    return Nota(
+        url=url,
+        fuente=fuente,
+        titulo=titulo,
+        texto=texto,
+        autor=autor,
+        fecha_declarada=leer_fecha_declarada(declarada),
+        visto_en=datetime.fromisoformat(visto),
+        hash=h,
+    )
+
+
 class AlmacenSQLite:
     def __init__(self, ruta: str | Path, modelo: str | None = None):
         self._modelo = modelo or modelo_actual()
-        self._db = sqlite3.connect(ruta)
+        # Agrupar retiene el bloqueo de escritura más que los 5 s por omisión.
+        self._db = sqlite3.connect(ruta, timeout=60)
         # lower() y LIKE de SQLite solo pliegan ASCII (no "Ú").
         self._db.create_function("plegar", 1, str.casefold, deterministic=True)
         self._db.execute("PRAGMA foreign_keys = ON")
@@ -72,9 +116,13 @@ class AlmacenSQLite:
             ).fetchone()
             if ultima and ultima[1] == nota.hash:
                 return ultima[0]
+            # SQLite reutiliza el id de la última nota si se borra; el de una
+            # sellada no puede pasar a otra.
             cursor = self._db.execute(
-                "INSERT INTO notas (url, fuente, titulo, texto, autor,"
-                " fecha_declarada, visto_en, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO notas (id, url, fuente, titulo, texto, autor,"
+                " fecha_declarada, visto_en, hash) VALUES (1 + max("
+                "(SELECT coalesce(max(id), 0) FROM notas),"
+                " (SELECT coalesce(max(id), 0) FROM hojas)), ?, ?, ?, ?, ?, ?, ?, ?)",
                 (nota.url, nota.fuente, nota.titulo, nota.texto, nota.autor,
                  declarada, visto, nota.hash),
             )
@@ -87,23 +135,10 @@ class AlmacenSQLite:
 
     def versiones(self, url: str) -> list[Nota]:
         filas = self._db.execute(
-            "SELECT url, fuente, titulo, texto, autor, fecha_declarada, visto_en, hash"
-            " FROM notas WHERE url = ? ORDER BY id",
+            f"SELECT {COLUMNAS} FROM notas WHERE url = ? ORDER BY id",
             (url,),
         )
-        return [
-            Nota(
-                url=url,
-                fuente=fuente,
-                titulo=titulo,
-                texto=texto,
-                autor=autor,
-                fecha_declarada=leer_fecha_declarada(declarada),
-                visto_en=datetime.fromisoformat(visto),
-                hash=h,
-            )
-            for url, fuente, titulo, texto, autor, declarada, visto, h in filas
-        ]
+        return [_nota(fila) for fila in filas]
 
     def id_ultima(self, url: str) -> int | None:
         fila = self._db.execute(
@@ -141,6 +176,21 @@ class AlmacenSQLite:
             (self._modelo, _utc(desde)),
         )
         return [(id, json.loads(vector)) for id, vector in filas]
+
+    def sin_vector(self) -> list[int]:
+        filas = self._db.execute(
+            "SELECT id FROM notas WHERE vector IS NULL OR modelo IS NOT ?"
+            " ORDER BY id DESC",
+            (self._modelo,),
+        )
+        return [id for (id,) in filas]
+
+    def texto_de(self, id: int) -> str:
+        with self._tolerante():
+            (texto,) = self._db.execute(
+                "SELECT texto FROM notas WHERE id = ?", (id,)
+            ).fetchone()
+        return texto
 
     def marcar_visto(self, id: int, cuando: datetime) -> None:
         with self._db:
@@ -185,6 +235,152 @@ class AlmacenSQLite:
 
     def historia(self, texto: str) -> list[Fila]:
         return self._filas(texto)
+
+    @contextmanager
+    def agrupando(self, rehacer: bool):
+        with self._db:
+            # El bloqueo de escritura, antes de leer qué falta.
+            self._db.execute("BEGIN IMMEDIATE")
+            if rehacer:
+                if not self._db.execute(
+                    "SELECT EXISTS (SELECT 1 FROM notas"
+                    " WHERE vector IS NOT NULL AND modelo = ?)",
+                    (self._modelo,),
+                ).fetchone()[0]:
+                    raise SinVectores(self._modelo)
+                self._db.execute("DELETE FROM temas")
+            filas = self._db.execute(
+                "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"
+                " n.visto_en, n.vector IS NOT NULL AND n.modelo IS ?, t.historia"
+                " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
+                " LEFT JOIN temas t ON t.id = n.id ORDER BY n.visto_en, n.id",
+                (self._modelo,),
+            )
+            yield [
+                NotaTema(id, primera, original, datetime.fromisoformat(visto),
+                         bool(tiene), historia)
+                for id, primera, original, visto, tiene, historia in filas
+            ]
+
+    def vectores_de(self, ids: list[int]) -> dict[int, list[float]]:
+        # json_each: los ids van en un solo parámetro, sean los que sean.
+        filas = self._db.execute(
+            "SELECT id, vector FROM notas WHERE vector IS NOT NULL AND modelo = ?"
+            " AND id IN (SELECT value FROM json_each(?))",
+            (self._modelo, json.dumps(ids)),
+        )
+        return {id: json.loads(vector) for id, vector in filas}
+
+    def asignar_tema(
+        self, id: int, historia: int, puntaje: float | None, cuando: datetime
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO temas (id, historia, puntaje, asignada_en)"
+            " VALUES (?, ?, ?, ?)",
+            (id, historia, puntaje, _utc(cuando)),
+        )
+
+    def miembros(self, historia: int | None = None) -> list[Miembro]:
+        filtro = "" if historia is None else "WHERE t.historia = ?"
+        filas = self._db.execute(
+            "WITH numeradas AS (SELECT id, url, fuente, titulo, visto_en,"
+            "  row_number() OVER (PARTITION BY url ORDER BY id) AS version,"
+            "  count(*) OVER (PARTITION BY url) AS versiones,"
+            "  min(id) OVER (PARTITION BY url) AS primera_id FROM notas)"
+            " SELECT n.id, n.url, n.fuente, n.titulo, n.visto_en,"
+            " e.original_id, e.tipo, n.version, n.versiones, n.primera_id,"
+            " t.historia, t.puntaje, t.asignada_en"
+            " FROM numeradas n JOIN temas t ON t.id = n.id"
+            " LEFT JOIN enlaces e ON e.id = n.id"
+            f" {filtro} ORDER BY n.visto_en, n.id",
+            () if historia is None else (historia,),
+        )
+        return [
+            Miembro(id, url, fuente, titulo, datetime.fromisoformat(visto), *resto,
+                    datetime.fromisoformat(asignada))
+            for id, url, fuente, titulo, visto, *resto, asignada in filas
+        ]
+
+    @contextmanager
+    def sellando(self):
+        with self._tolerante(), self._db:
+            # El bloqueo de escritura, antes de leer qué falta.
+            self._db.execute("BEGIN IMMEDIATE")
+            yield
+
+    @contextmanager
+    def leyendo(self):
+        with self._tolerante(), self._db:
+            self._db.execute("BEGIN")
+            yield
+
+    @contextmanager
+    def _tolerante(self):
+        """Un texto que ya no es UTF-8 se lee igual: a esa nota la delata su hash."""
+        self._db.text_factory = lambda b: b.decode("utf-8", "surrogateescape")
+        try:
+            yield
+        finally:
+            self._db.text_factory = str
+
+    def nota(self, id: int) -> Nota | None:
+        fila = self._db.execute(
+            f"SELECT {COLUMNAS} FROM notas WHERE id = ?", (id,)
+        ).fetchone()
+        return fila and _nota(fila)
+
+    def notas(self, selladas: bool) -> Iterator[tuple[int, Nota | None]]:
+        filas = self._db.execute(
+            f"SELECT id, {COLUMNAS} FROM notas"
+            f" WHERE {'' if selladas else 'NOT'} {SELLADA}"
+            " ORDER BY id"
+        )
+        for id, *fila in filas:
+            try:
+                nota = _nota(fila)
+            except (TypeError, ValueError):  # una fecha que no lo es
+                nota = None
+            yield id, nota
+
+    def cuantas_sin_sellar(self) -> int:
+        (cuantas,) = self._db.execute(
+            f"SELECT count(*) FROM notas WHERE NOT {SELLADA}"
+        ).fetchone()
+        return cuantas
+
+    def agregar_lote(self, lote: Lote, hojas: list[tuple[int, str]]) -> None:
+        self._db.execute(
+            "INSERT INTO lotes (lote, anterior, raiz, hojas, sellado_en, hash)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (lote.lote, lote.anterior, lote.raiz, lote.hojas, lote.sellado_en,
+             lote.hash),
+        )
+        self._db.executemany(
+            "INSERT INTO hojas (id, lote, posicion, hoja) VALUES (?, ?, ?, ?)",
+            [(id, lote.lote, i, hoja) for i, (id, hoja) in enumerate(hojas)],
+        )
+
+    def lotes(self) -> list[Lote]:
+        filas = self._db.execute(
+            "SELECT lote, anterior, raiz, hojas, sellado_en, hash"
+            " FROM lotes ORDER BY lote"
+        )
+        return [Lote(*fila) for fila in filas]
+
+    def hojas(self, lote: int | None = None) -> Iterator[Hoja]:
+        filtro = "" if lote is None else "WHERE lote = ?"
+        filas = self._db.execute(
+            f"SELECT id, lote, posicion, hoja FROM hojas {filtro}"
+            " ORDER BY lote, posicion",
+            () if lote is None else (lote,),
+        )
+        return (Hoja(*fila) for fila in filas)
+
+    def hoja_de(self, id: int) -> Hoja | None:
+        fila = self._db.execute(
+            "SELECT id, lote, posicion, hoja FROM hojas WHERE id = ?", (id,)
+        ).fetchone()
+        return fila and Hoja(*fila)
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         with self._db:

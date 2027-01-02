@@ -3,10 +3,16 @@
 Archivo abierto de noticias de medios mexicanos. Sirve para que un reportero vea
 qué medios publicaron algo sobre un caso, cuándo lo vimos y qué cambió después.
 
-Esta es la **capa 1, captura**: lee los RSS de los medios de
-[`fuentes.toml`](fuentes.toml), baja cada nota, la limpia, detecta repetidas y
-guarda sus versiones. Todo corre en tu máquina; no usa servicios de pago. No hay
-web, API ni análisis de afirmaciones.
+Tiene tres capas:
+
+1. **Captura:** lee los RSS de los medios de [`fuentes.toml`](fuentes.toml), baja
+   cada nota, la limpia, detecta repetidas y guarda sus versiones.
+2. **Historias:** agrupa las notas que tratan de lo mismo.
+3. **Prueba de existencia:** sella las notas en una cadena de hashes, para notar
+   cambios y poder demostrar que una nota ya existía.
+
+Todo corre en tu máquina; no usa servicios de pago. No hay web, API ni análisis
+de afirmaciones.
 
 Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio
@@ -51,12 +57,13 @@ ollama pull bge-m3
 ```
 
 Sin Ollama la captura funciona, pero las notas quedan sin vector y no se marcan
-como parecidas (las copias idénticas sí se detectan).
+como parecidas (las copias idénticas sí se detectan). El vector se calcula
+después, en la siguiente `ronda` o `agrupar` con Ollama encendido.
 
 ## Uso
 
 ```sh
-cotejo ronda --limite 20     # como mucho 20 notas nuevas por medio
+cotejo ronda --limite 20     # captura, agrupa y sella (20 notas nuevas por medio)
 cotejo buscar huachicol      # notas que contienen el texto
 cotejo historia huachicol    # la cronología, con copias y parecidas
 ```
@@ -84,11 +91,104 @@ cotejo historia huachicol    # la cronología, con copias y parecidas
 - **Parecida:** los vectores de los dos textos tienen un coseno de 0.92 o más
   (ventana de 7 días). Busca textos casi iguales, pero **no lo garantiza**: en la
   prueba marcó reproducciones y también notas redactadas aparte sobre el mismo
-  hecho. Tampoco agrupa una historia: muchas notas del mismo hecho quedan por
-  debajo de 0.92.
+  hecho. Tampoco reúne una historia: muchas notas del mismo hecho quedan por
+  debajo de 0.92; para eso está la capa 2.
 
 Solo se comparan los primeros 8000 caracteres. El umbral se revisó con 20 pares
 etiquetados por un agente de IA, **no por una persona**.
+
+### Historias (capa 2)
+
+```sh
+cotejo agrupar               # calcula vectores y agrupa las notas que faltan
+cotejo temas                 # historias con 2 o más medios independientes
+cotejo tema 42               # su cronología; 42 es el id que da `temas`
+cotejo agrupar --rehacer     # borra lo agrupado y lo calcula de nuevo
+```
+
+`ronda` ya agrupa al terminar. Cada nota con vector entra, en orden de captura, en
+la historia cuyo centroide le quede más cerca, si el coseno llega a 0.70
+(`--umbral`) y la historia tiene notas a 7 días o menos; si no, abre una. Las
+versiones, copias y parecidas siguen a su original, y una copia o parecida **no
+suma un medio independiente**. Como «parecida» marca a veces notas redactadas
+aparte, el número de medios puede quedarse corto.
+
+**Notas sin vector.** Si Ollama estaba apagado, la nota queda fuera de las
+historias, salvo que siga a su original. Antes de agrupar, `ronda` y `agrupar`
+calculan los vectores que falten en todo el archivo; tras 3 fallos seguidos lo
+dejan para la próxima vez. «Sin vector» dice cuántas notas quedan así. A las
+recuperadas ya no se les busca parecida: dos textos casi iguales cuentan entonces
+como dos medios independientes, y el número de medios puede quedar inflado. Las
+copias idénticas no dependen del vector.
+
+**Al cambiar opciones:**
+
+- Si agrupas con otro `--umbral`, dale el mismo a `ronda`: no se guarda, y las
+  notas nuevas entrarían con 0.70.
+- No uses `--rehacer` durante una ronda. En SQLite bloquea la base mientras
+  calcula; si tarda más de 60 segundos, la ronda no puede guardar y se corta.
+- Con otro modelo (`COTEJO_MODELO`) hay que recalcular los vectores de todo el
+  archivo, y lo hace la siguiente `ronda` o `agrupar`: cuenta 1.5 s o más por nota.
+  Si ninguna nota tiene vector del modelo nuevo, `--rehacer` avisa y no borra nada;
+  si solo lo tienen algunas, las demás quedan sin historia hasta tenerlo.
+
+Una historia es una **suposición automática, fechada y con puntaje**, no una
+verdad: que dos notas compartan historia no dice que hablen del mismo hecho, ni
+que un medio copiara a otro. Con el umbral de 0.70, en la prueba:
+
+- Los 30 pares que lo calibraron los etiquetó un agente de IA, **no una persona**
+  («mismo hecho o su seguimiento», sí o no) y marcó 7 como dudosos. Comparando el
+  coseno de cada par con el umbral, 0.70 acertó 24 de 30; 0.60, 0.675 y 0.72, 22;
+  0.65 y 0.75, 19. La ventaja de 0.70 es de dos pares, menos que los dudosos. Además
+  es una aproximación: al agrupar se compara cada nota con el centroide, no con
+  otra nota.
+- De las 25 historias de dos o más medios, el mismo agente vio, sobre todo por los
+  títulos, que 9 mezclaban cosas distintas: columnas sobre los retos de 2027 con
+  notas de la presidencia del INE, detenciones de dos grupos criminales distintos,
+  dos pleitos por anuncios electorales.
+- Con 0.65 se encadenaron 33 notas de temas sin relación en una sola historia. Con
+  0.75 esa mezcla casi desaparece, pero historias reales salen partidas.
+- Son notas de **un solo día**. La ventana de 7 días y la deriva de una historia a
+  lo largo de semanas no se han probado con notas reales.
+
+Lee las notas antes de afirmar nada.
+
+### Prueba de existencia (capa 3)
+
+```sh
+cotejo sellar                # mete en un lote las notas sin sellar y da su hash
+cotejo verificar             # busca cambios o borrados en lo sellado
+cotejo prueba 42 > p.json    # prueba de la nota 42
+cotejo comprobar p.json      # la comprueba sin la base
+```
+
+`ronda` ya sella al terminar; si los lotes están alterados no sella nada y te manda
+a `cotejo verificar`. Cada nota es una hoja (SHA-256 de dirección, medio,
+título, hash del texto, fecha declarada y cuándo la vimos); cada lote es un árbol
+de Merkle ([RFC 6962](https://www.rfc-editor.org/rfc/rfc6962)) que lleva el hash
+del anterior. `verificar` recalcula todo desde las notas, dice qué nota se alteró
+o se borró y sale con código 1. **El autor no se sella:** si cambia, no se nota.
+La prueba no lleva el texto, solo su SHA-256.
+
+**Anclar es manual; Cotejo no publica nada.** La cadena vive en tu misma base:
+quien la controle puede cambiar una nota y rehacer los lotes desde el suyo, o
+quitar los últimos, sin que `verificar` lo note. Para que cuente ante terceros:
+
+1. Tras sellar, copia el hash del lote (`sellar` lo repite aunque no haya nada
+   nuevo) y publícalo **fuera**, donde quede fechado y no puedas cambiarlo.
+2. Más tarde, `cotejo verificar --hash HASH` confirma que la cadena aún contiene
+   ese lote. Cubre ese lote y los anteriores; de los posteriores no dice nada.
+
+Quien solo tiene el archivo de una prueba necesita que se haya publicado el hash
+**del lote de esa nota**: la prueba no incluye los lotes posteriores.
+
+Qué demuestra y qué no:
+
+- Sí: que una nota con esos datos estaba en el lote de ese hash y, si el hash se
+  publicó fuera, que ya existía en ese momento.
+- No: las fechas escritas en el archivo (`visto_en`, la declarada y cuándo se
+  selló son lo que dice tu máquina), que el medio la publicara, que lo que dice
+  sea cierto, ni que no haya más notas o versiones.
 
 ### Qué no se guarda como nota ni como versión
 
@@ -194,6 +294,25 @@ intentos fallidos. La red de cada quien lo cambia.
 Método: la memoria es el pico de RSS de cada proceso (`VmHWM`, y la suma de
 `VmRSS` para «a la vez»), leído de `/proc` cada 50 ms.
 
+### Historias y sellado
+
+El mismo equipo, sobre una copia de la base de esas dos rondas (305 notas, todas
+con vector, SQLite de 6 MB), sin red. Tres ejecuciones de cada comando.
+
+| Comando | Duración | Memoria máxima |
+|---|---|---|
+| `agrupar`, 305 notas | 0.34–0.36 s | 67 MB |
+| `temas`, `sellar`, `verificar` | 0.11–0.12 s | 51 MB |
+| `prueba`, `comprobar` | 0.11–0.12 s | 49 MB |
+
+`agrupar` dio 25 historias de dos o más medios independientes. La prueba de una
+nota ocupó 2 kB. En una copia, cambiar el texto de una nota y borrar otra hizo que
+`verificar` nombrara cada una.
+
+Con 100 000 notas **sintéticas** de 3 kB, `sellar` tardó 0.76 s y `verificar`
+0.78 s en SQLite (1.43 s y 1.06 s en Postgres). `agrupar` no se ha medido a esa
+escala; es Python puro y su costo crece con el archivo.
+
 ## Medios en la prueba
 
 De los 15 de `fuentes.toml`, 14 dieron notas en la primera ronda. Ninguna página
@@ -228,8 +347,8 @@ notas de **dos** medios (MCCI y Expansión Política), varias solo de pasada.
   dirección o de una fecha suelta en el cuerpo, y no ser la de publicación. En la
   ronda corta, una de 28 salió en el futuro: probablemente el medio escribió la
   hora UTC sin que la zona llegara a leerse.
-- El archivo demuestra lo que Cotejo vio, no que sea cierto ni quién lo publicó
-  primero.
+- El archivo guarda lo que Cotejo vio, no demuestra que sea cierto ni quién lo
+  publicó primero. Sin un hash publicado fuera tampoco demuestra cuándo.
 - El texto de las notas es de sus autores. Se guarda para consulta local: no
   publiques tu base.
 

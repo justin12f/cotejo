@@ -8,9 +8,11 @@ from urllib.error import HTTPError
 import pytest
 
 from cotejo import descubrir, limpiar
+from cotejo.agrupar import temas
 from cotejo.descargar import ErrorDescarga, obscura
 from cotejo.modelos import Fuente
 from cotejo.ronda import ronda
+from cotejo.sello import verificar
 
 # vectores_recientes mide desde el reloj real.
 INICIO = datetime.now(timezone.utc)
@@ -287,13 +289,14 @@ def test_deja_de_llamar_a_ollama_tras_tres_fallos(almacen, web):
 def test_los_fallos_de_ollama_deben_ser_seguidos(almacen, web):
     web.publicar(UNA, *[f"https://una.mx/{i}" for i in range(6)])
     respuestas = [None, None, [1.0, 0.0], None, None, [0.0, 1.0]]
+    respuestas += [None, None, [1.0, 0.0], None]  # al completar las 4 que faltan
 
     resumen = correr(
         almacen, web, fuentes=[UNA], embeber=lambda texto: respuestas.pop(0)
     )
 
     assert respuestas == []
-    assert (resumen.sin_vector, resumen.errores) == (4, 0)
+    assert (resumen.sin_vector, resumen.errores) == (3, 0)
 
 
 def test_limite_de_notas_nuevas_por_fuente(almacen, web):
@@ -402,3 +405,125 @@ def test_ni_un_bloqueo_ni_la_portada_se_archivan_como_version(
     assert resumen.versiones == 0
     assert len(almacen.versiones(A)) == 1
     assert any(A in mensaje for _, mensaje in errores(almacen))
+
+
+def test_la_ronda_agrupa_al_terminar(almacen, web):
+    web.publicar(UNA, A)
+    web.publicar(DOS, C)
+
+    resumen = correr(almacen, web, embeber=lambda texto: [1.0, 0.0])
+
+    assert resumen.agrupadas == 2
+    [grupo] = temas(almacen, min_medios=1)
+    assert len(grupo.notas) == 2
+
+
+def test_una_nota_capturada_sin_ollama_se_agrupa_en_otra_ronda(almacen, web):
+    web.publicar(UNA, A)
+    web.publicar(DOS, C)
+    primera = correr(almacen, web, embeber=lambda texto: None)
+    assert (primera.sin_vector, primera.agrupadas) == (2, 0)
+
+    segunda = correr(almacen, web, embeber=lambda texto: [1.0, 0.0])
+
+    assert (segunda.nuevas, segunda.sin_vector, segunda.agrupadas) == (0, 0, 2)
+    [grupo] = temas(almacen)
+    assert len(grupo.notas) == 2
+    assert enlaces(almacen) == []  # las parecidas solo se buscan al capturar
+
+
+def test_un_fallo_al_completar_vectores_no_impide_agrupar(almacen, web, monkeypatch):
+    web.publicar(UNA, A)
+
+    def fallar(*args):
+        raise RuntimeError("fallo")
+
+    monkeypatch.setattr("cotejo.ronda.completar_vectores", fallar)
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.agrupadas, resumen.selladas, resumen.errores) == (1, 1, 1)
+    assert errores(almacen)[0][0] == "Vectores"
+
+
+def test_la_ronda_usa_el_umbral_que_se_le_da(almacen, web):
+    web.publicar(UNA, A, B)
+    vectores = [[1.0, 0.0], [0.8, 0.6]]
+
+    correr(almacen, web, fuentes=[UNA], embeber=lambda t: vectores.pop(0), umbral=0.9)
+
+    assert len(temas(almacen, min_medios=1)) == 2
+
+
+def test_un_fallo_al_agrupar_no_pierde_la_ronda(almacen, web, monkeypatch):
+    web.publicar(UNA, A)
+
+    def fallar(*args, **kwargs):
+        raise RuntimeError("fallo")
+
+    monkeypatch.setattr("cotejo.ronda.agrupar", fallar)
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.nuevas, resumen.agrupadas, resumen.errores) == (1, 0, 1)
+    assert errores(almacen)[0][0] == "Agrupación"
+
+
+def test_una_ronda_solapada_no_enlaza_la_nota_consigo_misma(almacen, web):
+    web.publicar(UNA, A)
+
+    def embeber(texto):
+        # Otra ronda guarda la misma nota mientras esta calcula su vector.
+        otra = limpiar.limpiar(web.paginas[A], A, UNA.nombre, INICIO)
+        almacen.guardar_vector(almacen.guardar(otra), [1.0, 0.0])
+        return [1.0, 0.0]
+
+    correr(almacen, web, fuentes=[UNA], embeber=embeber)
+
+    assert enlaces(almacen) == []
+
+
+def test_la_ronda_sella_al_terminar(almacen, web):
+    web.publicar(UNA, A, B)
+
+    assert correr(almacen, web, fuentes=[UNA]).selladas == 2
+    assert correr(almacen, web, fuentes=[UNA]).selladas == 0
+    assert verificar(almacen).integro
+
+
+def test_un_fallo_al_sellar_no_pierde_la_ronda(almacen, web, monkeypatch):
+    web.publicar(UNA, A)
+
+    def fallar(*args):
+        raise RuntimeError("fallo")
+
+    monkeypatch.setattr("cotejo.ronda.sellar", fallar)
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.nuevas, resumen.selladas, resumen.errores) == (1, 0, 1)
+    assert errores(almacen)[0][0] == "Sello"
+    assert not resumen.cadena_rota
+
+
+def test_la_ronda_avisa_de_una_cadena_rota(almacen, web):
+    web.publicar(UNA, A)
+    assert not correr(almacen, web, fuentes=[UNA]).cadena_rota
+    almacen._db.execute("DELETE FROM lotes")
+    almacen._db.commit()
+
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert resumen.cadena_rota
+    assert (resumen.selladas, resumen.errores) == (0, 1)
+
+
+def test_la_ronda_anota_las_notas_que_no_pudo_sellar(almacen, web):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    almacen._db.execute("DELETE FROM hojas")
+    almacen._db.execute("DELETE FROM lotes")
+    almacen._db.execute("UPDATE notas SET fecha_declarada = 'x'")
+    almacen._db.commit()
+
+    resumen = correr(almacen, web, fuentes=[UNA])
+
+    assert (resumen.selladas, resumen.errores) == (0, 1)
+    assert errores(almacen)[-1][0] == "Sello"

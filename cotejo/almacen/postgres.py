@@ -1,11 +1,13 @@
 """Almacén sobre Postgres con pgvector (extra `cotejo[postgres]`)."""
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import psycopg
 
-from cotejo.almacen.base import Fila
+from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, SinVectores
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -50,12 +52,61 @@ CREATE TABLE IF NOT EXISTS errores (
     fuente TEXT NOT NULL,
     mensaje TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS temas (
+    id BIGINT PRIMARY KEY REFERENCES notas (id),
+    historia BIGINT NOT NULL REFERENCES notas (id),
+    puntaje DOUBLE PRECISION,
+    asignada_en TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS temas_historia ON temas (historia);
+-- Sin REFERENCES: lo sellado debe sobrevivir al borrado de una nota, y a quien
+-- cambie la base a mano lo delata `verificar`.
+CREATE TABLE IF NOT EXISTS lotes (
+    lote INTEGER PRIMARY KEY,
+    anterior TEXT,
+    raiz TEXT NOT NULL,
+    hojas INTEGER NOT NULL,
+    sellado_en TEXT NOT NULL,
+    hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hojas (
+    id BIGINT PRIMARY KEY,
+    lote INTEGER NOT NULL,
+    posicion INTEGER NOT NULL,
+    hoja TEXT NOT NULL,
+    UNIQUE (lote, posicion)
+);
 """
+# Python no admite `infinity` ni años fuera de 1 a 9999: llegan como NULL. El
+# margen de un día es por la zona horaria de la sesión.
+COLUMNAS = (
+    "url, fuente, titulo, texto, autor, fecha_declarada,"
+    " CASE WHEN visto_en BETWEEN '0001-01-02 00:00:00+00'"
+    " AND '9999-12-30 00:00:00+00' THEN visto_en END, hash"
+)
+SELLADA = "EXISTS (SELECT 1 FROM hojas WHERE hojas.id = notas.id)"
 
 
 def _utc(fecha: datetime) -> datetime:
     """En UTC; una fecha sin zona se toma como local, igual que en SQLite."""
     return fecha.astimezone(timezone.utc)
+
+
+def _nota(fila: tuple) -> Nota:
+    """De las COLUMNAS a una Nota."""
+    url, fuente, titulo, texto, autor, declarada, visto, h = fila
+    if visto is None:
+        raise ValueError("visto_en fuera de rango")
+    return Nota(
+        url=url,
+        fuente=fuente,
+        titulo=titulo,
+        texto=texto,
+        autor=autor,
+        fecha_declarada=leer_fecha_declarada(declarada),
+        visto_en=_utc(visto),
+        hash=h,
+    )
 
 
 class AlmacenPostgres:
@@ -106,23 +157,10 @@ class AlmacenPostgres:
 
     def versiones(self, url: str) -> list[Nota]:
         filas = self._db.execute(
-            "SELECT url, fuente, titulo, texto, autor, fecha_declarada, visto_en, hash"
-            " FROM notas WHERE url = %s ORDER BY id",
+            f"SELECT {COLUMNAS} FROM notas WHERE url = %s ORDER BY id",
             (url,),
         )
-        return [
-            Nota(
-                url=url,
-                fuente=fuente,
-                titulo=titulo,
-                texto=texto,
-                autor=autor,
-                fecha_declarada=leer_fecha_declarada(declarada),
-                visto_en=_utc(visto),
-                hash=h,
-            )
-            for url, fuente, titulo, texto, autor, declarada, visto, h in filas
-        ]
+        return [_nota(fila) for fila in filas]
 
     def id_ultima(self, url: str) -> int | None:
         fila = self._db.execute(
@@ -161,6 +199,20 @@ class AlmacenPostgres:
             (self._modelo, desde),
         )
         return filas.fetchall()
+
+    def sin_vector(self) -> list[int]:
+        filas = self._db.execute(
+            "SELECT id FROM notas WHERE vector IS NULL"
+            " OR modelo IS DISTINCT FROM %s ORDER BY id DESC",
+            (self._modelo,),
+        )
+        return [id for (id,) in filas]
+
+    def texto_de(self, id: int) -> str:
+        (texto,) = self._db.execute(
+            "SELECT texto FROM notas WHERE id = %s", (id,)
+        ).fetchone()
+        return texto
 
     def marcar_visto(self, id: int, cuando: datetime) -> None:
         self._db.execute(
@@ -204,6 +256,147 @@ class AlmacenPostgres:
 
     def historia(self, texto: str) -> list[Fila]:
         return self._filas(texto)
+
+    @contextmanager
+    def agrupando(self, rehacer: bool):
+        with self._db.transaction():
+            # Antes de leer qué falta: dos procesos no agrupan a la vez.
+            self._bloquear("cotejo:agrupar")
+            if rehacer:
+                if not self._db.execute(
+                    "SELECT EXISTS (SELECT 1 FROM notas"
+                    " WHERE vector IS NOT NULL AND modelo = %s)",
+                    (self._modelo,),
+                ).fetchone()[0]:
+                    raise SinVectores(self._modelo)
+                self._db.execute("DELETE FROM temas")
+            filas = self._db.execute(
+                "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"
+                " n.visto_en,"
+                " n.vector IS NOT NULL AND n.modelo IS NOT DISTINCT FROM %s,"
+                " t.historia"
+                " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
+                " LEFT JOIN temas t ON t.id = n.id ORDER BY n.visto_en, n.id",
+                (self._modelo,),
+            )
+            yield [
+                NotaTema(id, primera, original, _utc(visto), tiene, historia)
+                for id, primera, original, visto, tiene, historia in filas
+            ]
+
+    def vectores_de(self, ids: list[int]) -> dict[int, list[float]]:
+        filas = self._db.execute(
+            "SELECT id, vector::real[] FROM notas"
+            " WHERE vector IS NOT NULL AND modelo = %s AND id = ANY(%s)",
+            (self._modelo, ids),
+        )
+        return dict(filas.fetchall())
+
+    def asignar_tema(
+        self, id: int, historia: int, puntaje: float | None, cuando: datetime
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO temas (id, historia, puntaje, asignada_en)"
+            " VALUES (%s, %s, %s, %s)",
+            (id, historia, puntaje, _utc(cuando)),
+        )
+
+    def miembros(self, historia: int | None = None) -> list[Miembro]:
+        filtro = "" if historia is None else "WHERE t.historia = %s"
+        filas = self._db.execute(
+            "WITH numeradas AS (SELECT id, url, fuente, titulo, visto_en,"
+            "  row_number() OVER (PARTITION BY url ORDER BY id) AS version,"
+            "  count(*) OVER (PARTITION BY url) AS versiones,"
+            "  min(id) OVER (PARTITION BY url) AS primera_id FROM notas)"
+            " SELECT n.id, n.url, n.fuente, n.titulo, n.visto_en,"
+            " e.original_id, e.tipo, n.version, n.versiones, n.primera_id,"
+            " t.historia, t.puntaje, t.asignada_en"
+            " FROM numeradas n JOIN temas t ON t.id = n.id"
+            " LEFT JOIN enlaces e ON e.id = n.id"
+            f" {filtro} ORDER BY n.visto_en, n.id",
+            () if historia is None else (historia,),
+        )
+        return [
+            Miembro(id, url, fuente, titulo, _utc(visto), *resto, _utc(asignada))
+            for id, url, fuente, titulo, visto, *resto, asignada in filas
+        ]
+
+    @contextmanager
+    def sellando(self):
+        with self._db.transaction():
+            # Antes de leer qué falta: dos procesos no sellan a la vez.
+            self._bloquear("cotejo:sellar")
+            yield
+
+    @contextmanager
+    def leyendo(self):
+        with self._db.transaction():
+            self._db.execute(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+            )
+            yield
+
+    def nota(self, id: int) -> Nota | None:
+        fila = self._db.execute(
+            f"SELECT {COLUMNAS} FROM notas WHERE id = %s", (id,)
+        ).fetchone()
+        return fila and _nota(fila)
+
+    def notas(self, selladas: bool) -> Iterator[tuple[int, Nota | None]]:
+        # Con nombre, el cursor es del servidor: no trae todos los textos juntos.
+        with self._db.cursor(name="cotejo_notas") as filas:
+            filas.execute(
+                f"SELECT id, {COLUMNAS} FROM notas"
+                f" WHERE {'' if selladas else 'NOT'} {SELLADA}"
+                " ORDER BY id"
+            )
+            for id, *fila in filas:
+                try:
+                    nota = _nota(fila)
+                except (TypeError, ValueError):  # una fecha que no lo es
+                    nota = None
+                yield id, nota
+
+    def cuantas_sin_sellar(self) -> int:
+        (cuantas,) = self._db.execute(
+            f"SELECT count(*) FROM notas WHERE NOT {SELLADA}"
+        ).fetchone()
+        return cuantas
+
+    def agregar_lote(self, lote: Lote, hojas: list[tuple[int, str]]) -> None:
+        self._db.execute(
+            "INSERT INTO lotes (lote, anterior, raiz, hojas, sellado_en, hash)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (lote.lote, lote.anterior, lote.raiz, lote.hojas, lote.sellado_en,
+             lote.hash),
+        )
+        with self._db.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hojas (id, lote, posicion, hoja) VALUES (%s, %s, %s, %s)",
+                [(id, lote.lote, i, hoja) for i, (id, hoja) in enumerate(hojas)],
+            )
+
+    def lotes(self) -> list[Lote]:
+        filas = self._db.execute(
+            "SELECT lote, anterior, raiz, hojas, sellado_en, hash"
+            " FROM lotes ORDER BY lote"
+        )
+        return [Lote(*fila) for fila in filas]
+
+    def hojas(self, lote: int | None = None) -> Iterator[Hoja]:
+        filtro = "" if lote is None else "WHERE lote = %s"
+        filas = self._db.execute(
+            f"SELECT id, lote, posicion, hoja FROM hojas {filtro}"
+            " ORDER BY lote, posicion",
+            () if lote is None else (lote,),
+        )
+        return (Hoja(*fila) for fila in filas)
+
+    def hoja_de(self, id: int) -> Hoja | None:
+        fila = self._db.execute(
+            "SELECT id, lote, posicion, hoja FROM hojas WHERE id = %s", (id,)
+        ).fetchone()
+        return fila and Hoja(*fila)
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         self._db.execute(
