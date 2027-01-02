@@ -1,7 +1,8 @@
 """Comandos de Cotejo.
 
 Capturar y buscar: `ronda`, `buscar`, `historia`. Temas: `agrupar`, `temas`,
-`tema`. Prueba de existencia: `sellar`, `verificar`, `prueba`, `comprobar`.
+`tema`. Prueba de existencia: `sellar`, `verificar`, `prueba`, `comprobar`. Los del
+análisis están en `cotejo/analisis/comandos.py`.
 """
 
 import argparse
@@ -115,6 +116,10 @@ def _argumentos() -> argparse.ArgumentParser:
     orden = comandos.add_parser("comprobar",
                                 help="comprobar una prueba, sin la base")
     orden.add_argument("archivo", metavar="ARCHIVO", help="lo que dio `prueba`")
+
+    from cotejo.analisis import comandos as analisis  # usa funciones de este módulo
+
+    analisis.agregar(comandos, comun)
     return parser
 
 
@@ -295,6 +300,10 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(f"no se pudo leer {args.fuentes}: {error}")
 
+    from cotejo.analisis import comandos as analisis
+
+    ia = analisis.preparar(args)
+
     destino = args.db or os.environ.get("COTEJO_DB") or "cotejo.db"
     if (
         args.comando == "verificar"
@@ -363,6 +372,9 @@ def main(argv: list[str] | None = None) -> None:
                 print(_json(prueba(almacen, args.id)))
             except SinPrueba as error:
                 _fallar(f"Sin prueba: {error}.")
+            return
+        if args.comando in analisis.NOMBRES:
+            analisis.ejecutar(args, almacen, ia)
             return
         consulta = almacen.historia if args.comando == "historia" else almacen.buscar
         filas = consulta(args.texto)
