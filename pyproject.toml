@@ -27,3 +27,4 @@ packages = ["cotejo", "cotejo.almacen"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
