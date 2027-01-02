@@ -142,6 +142,9 @@ docker compose start rondas
   suma detecta un archivo dañado, no uno cambiado a propósito.
 - Volver a una copia quita los lotes sellados después. Si publicaste el hash de uno
   de ellos, `cotejo verificar --hash` ya no lo encontrará.
+- Si has anclado lotes, la copia lleva sus recibos (tabla `anclajes`); los
+  posteriores a la copia siguen en la base anterior. No la borres sin sacarlos:
+  un recibo perdido no se puede volver a pedir.
 - Para otro servidor de Postgres, usa `pg_dump` y `pg_restore` directamente.
 
 Prueba de vez en cuando que tus copias sirven. En una base aparte, sin tocar la

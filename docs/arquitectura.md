@@ -1,8 +1,9 @@
 # Arquitectura
 
 Cotejo es un programa de línea de comandos en Python que corre en una máquina.
-No hay programador: cada orden abre la base, trabaja y sale. La excepción es
-`cotejo web`, que atiende consultas hasta que la detengas.
+Cada orden abre la base, trabaja y sale. La excepción es `cotejo web`, que atiende
+consultas hasta que la detengas. Las rondas periódicas las lanzan systemd o Docker
+([despliegue](despliegue.md)).
 
 ```mermaid
 flowchart TD
