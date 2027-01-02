@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Correcciones y datos personales (léelo antes)
+    url: https://github.com/justin12f/cotejo/blob/master/docs/correcciones.md
+    about: No publiques datos personales en un issue.
+  - name: Fallos de seguridad
+    url: https://github.com/justin12f/cotejo/blob/master/SECURITY.md
+    about: No se reportan en un issue público.

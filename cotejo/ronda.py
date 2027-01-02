@@ -17,6 +17,7 @@ from cotejo.modelos import Fuente
 from cotejo.sello import CadenaRota, sellar
 
 RECHAZOS_403 = 3
+DESAPARECIDA = (404, 410)
 
 
 @dataclass
@@ -92,6 +93,7 @@ def ronda(
         if nota is None:
             resumen.descartadas += 1
             return False
+        almacen.registrar_vuelta(url, nota.visto_en)
 
         memo = recordar(vectorizar)
         etiqueta, otro, puntaje = clasificar(nota, almacen, memo)
@@ -145,6 +147,10 @@ def ronda(
             anotar_error(fuente.nombre, f"{url}: {error!r}")
             if isinstance(error, ErrorDescarga):
                 bloqueo(fuente.nombre, sitio, error.estado)
+                # Solo una nota archivada puede desaparecer.
+                if (error.estado in DESAPARECIDA
+                        and almacen.id_ultima(url) is not None):
+                    almacen.registrar_ausencia(url, error.estado, reloj())
             return False
         rechazos.pop(sitio, None)
         return guardada
