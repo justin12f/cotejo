@@ -1,7 +1,8 @@
 # Arquitectura
 
 Cotejo es un programa de línea de comandos en Python que corre en una máquina.
-No hay servidor propio ni programador: cada orden abre la base, trabaja y sale.
+No hay programador: cada orden abre la base, trabaja y sale. La excepción es
+`cotejo web`, que atiende consultas hasta que la detengas.
 
 ```mermaid
 flowchart TD
@@ -56,6 +57,7 @@ sigue. Un 429, o tres 403 seguidos, cierran ese sitio durante la ronda.
 | `analisis/` | Qué medio vimos primero, ediciones y desapariciones; disputas con DeepSeek, opcional ([detalle](analisis.md)) |
 | `anclaje/` | Anclar lotes con OpenTimestamps; apagado ([detalle](anclaje.md)) |
 | `exportar/` | Metadatos, hashes y lotes a archivos, y un comprobador aparte ([detalle](exportar.md)) |
+| `web/` | Páginas y API de solo lectura, sin el texto completo ([detalle](web.md)) |
 | `almacen/` | Interfaz (`base.py`) y sus dos versiones: `sqlite.py`, `postgres.py` |
 
 ## Datos
@@ -94,4 +96,5 @@ el camino hasta la raíz y el lote.
   `DEEPSEEK_API_KEY`; recibe el título y el texto de las notas que compara.
 - **OpenTimestamps**: opcional (`cotejo[anclaje]`) y apagado. Solo lo usan
   `cotejo anclar`, si se confirma, y `cotejo anclajes --completar`.
+- **FastAPI, Jinja y Uvicorn**: opcionales (`cotejo[web]`), para `cotejo web`.
 - **Postgres** con pgvector: opcional.
