@@ -27,11 +27,12 @@ Cotejo guarda lo que vio.
   administran el repositorio. También puedes abrir un issue con la plantilla
   «Retirada de datos personales», que solo pide un canal privado.
 
+- **Correo (1, 2 y 3):** justinfranco.a12@gmail.com. No hace falta cuenta de GitHub.
+
 Si quien administra el archivo define `COTEJO_CONTACTO`, ese contacto sale en todas
 las páginas de la web y en `GET /api/contacto`.
 
-> **Decisión abierta:** el canal privado definitivo. El aviso privado de GitHub
-> exige tener cuenta.
+> El contacto privado sin cuenta de GitHub es el correo de arriba.
 
 ## Cómo se resolvería
 
@@ -133,7 +134,7 @@ cotejo excluir --quitar 'https://medio.example/nota'
 ## Decisiones abiertas
 
 - [ ] Aprobar, cambiar o descartar esta propuesta.
-- [ ] Canal privado para peticiones de quien no tiene cuenta de GitHub.
+- [x] Canal privado sin cuenta de GitHub: correo justinfranco.a12@gmail.com.
 - [ ] Quién decide y con qué criterios (interés público frente a la persona).
 - [ ] Plazos de respuesta, si se ofrece alguno.
 - [ ] Revisión legal según las leyes aplicables de protección de datos.
