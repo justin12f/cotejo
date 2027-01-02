@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{% block titulo %}{% endblock %} · Cotejo</title>
+<link rel="stylesheet" href="/estatico/estilo.css">
+<link rel="icon" href="/estatico/icono.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="saltar" href="#contenido">Saltar al contenido</a>
+{% set seccion = seccion|default("") %}
+<header class="cabecera">
+  <div class="ancho">
+    <a class="marca" href="/">Cotejo</a>
+    <nav aria-label="Principal">
+      <ul>
+      {% for clave, ruta, nombre in (
+        ("historias", "/", "Historias"), ("buscar", "/buscar", "Buscar"),
+        ("medios", "/medios", "Medios"), ("comprobar", "/comprobar", "Comprobar"),
+        ("metodo", "/metodo", "Método")) %}
+        <li><a href="{{ ruta }}"{% if seccion == clave %} aria-current="page"{% endif %}>{{ nombre }}</a></li>
+      {% endfor %}
+      </ul>
+    </nav>
+  </div>
+</header>
+<main id="contenido" class="ancho">
+{% block contenido %}{% endblock %}
+</main>
+<footer class="pie">
+  <div class="ancho">
+    <p>Cotejo dice qué vio y cuándo, no qué es verdad. Las horas son del centro de México.</p>
+    <p><a href="/metodo">Cómo funciona y qué no demuestra</a> · <a href="/metodo#api">API</a> · <a href="https://github.com/justin12f/cotejo" rel="noopener">Código abierto (MIT)</a></p>
+  </div>
+</footer>
+</body>
+</html>

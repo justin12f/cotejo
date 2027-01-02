@@ -3,3 +3,7 @@ __pycache__/
 *.db
 .superpowers/
 *.egg-info/
+
+# Claves y copias locales
+.env
+copias/

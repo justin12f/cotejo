@@ -1,0 +1,52 @@
+{% macro cuantos(n, uno, varios) -%}
+{{ n|numero }} {{ uno if n == 1 else varios }}
+{%- endmacro %}
+
+{% macro titulo(texto) -%}
+{{ texto or "(sin título)" }}
+{%- endmacro %}
+
+{% macro hora(fecha) -%}
+<time datetime="{{ fecha|iso }}">{{ fecha|fecha }}</time>
+{%- endmacro %}
+
+{% macro relacion(nota) %}
+{% if nota.versiones > 1 %}
+<span class="marca-nota">Versión {{ nota.version }} de {{ nota.versiones }}</span>
+{% endif %}
+{% if nota.relacion %}
+<span class="marca-nota">{{ "Copia de" if nota.relacion.tipo == "copia" else "Parecida a" }} la nota <a href="/nota/{{ nota.relacion.id }}">#{{ nota.relacion.id }}</a></span>
+{% endif %}
+{% endmacro %}
+
+{% macro original(url) %}
+{% if url|enlace %}
+<a href="{{ url|enlace }}" rel="noopener noreferrer external nofollow">Abrir el original</a>
+{% else %}
+<span>Dirección sin enlace: {{ url }}</span>
+{% endif %}
+{% endmacro %}
+
+{% macro paginas(siguiente, primera, pasada, texto="Siguientes") %}
+{% if siguiente or pasada %}
+<nav class="paginas" aria-label="Páginas">
+  {% if pasada %}<a href="{{ primera }}">Volver al principio</a>{% endif %}
+  {% if siguiente %}<a href="{{ siguiente }}" rel="next">{{ texto }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}
+
+{% macro buscador(q="", medio="") %}
+<form class="buscador" action="/buscar" method="get" role="search">
+  <label for="q">Buscar en títulos y textos</label>
+  <div class="fila">
+    <input id="q" name="q" type="search" value="{{ q }}" maxlength="200" autocomplete="off" spellcheck="false">
+    <button>Buscar</button>
+  </div>
+  {% if caller is defined %}{{ caller() }}{% endif %}
+</form>
+{% endmacro %}
+
+{% macro medios(nombres) %}
+<p class="medios">{% for nombre in nombres %}<span>{{ nombre }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+{% endmacro %}

@@ -19,11 +19,20 @@ dependencies = [
 cotejo = "cotejo.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest"]
+anclaje = ["opentimestamps>=0.5,<0.6"]
+dev = ["httpx2", "pytest", "cotejo[anclaje]"]
 postgres = ["psycopg[binary]>=3.2"]
+web = ["fastapi", "jinja2", "python-multipart", "tzdata", "uvicorn"]
 
 [tool.setuptools]
-packages = ["cotejo", "cotejo.almacen"]
+packages = [
+    "cotejo", "cotejo.almacen", "cotejo.analisis", "cotejo.anclaje", "cotejo.exportar",
+    "cotejo.web",
+]
+
+[tool.setuptools.package-data]
+"cotejo.web" = ["plantillas/*.html", "estatico/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

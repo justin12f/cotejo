@@ -2,16 +2,21 @@
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cotejo.almacen.base import (
-    Fila, Hoja, Lote, Miembro, NotaTema, SinVectores, guardable,
+    SEGUNDOS_LECTURA, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
+    Recibo, Resultado, SinBase, SinVectores, guardable, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
+from cotejo.analisis.tipos import (
+    Afirmacion, Ausencia, Comparacion, Edicion, Extraccion,
+)
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS notas (
@@ -71,8 +76,53 @@ CREATE TABLE IF NOT EXISTS hojas (
     hoja TEXT NOT NULL,
     UNIQUE (lote, posicion)
 );
+CREATE TABLE IF NOT EXISTS anclajes (
+    hash TEXT PRIMARY KEY,
+    lote INTEGER NOT NULL,
+    recibo BLOB NOT NULL,
+    enviado_en TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ausencias (
+    id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL,
+    estado INTEGER NOT NULL,
+    primera TEXT NOT NULL,
+    ultima TEXT NOT NULL,
+    veces INTEGER NOT NULL,
+    vuelta TEXT
+);
+-- Una sola ausencia abierta por dirección.
+CREATE UNIQUE INDEX IF NOT EXISTS ausencias_abierta ON ausencias (url)
+    WHERE vuelta IS NULL;
+CREATE TABLE IF NOT EXISTS extracciones (
+    nota INTEGER PRIMARY KEY REFERENCES notas (id),
+    modelo TEXT NOT NULL,
+    cuando TEXT NOT NULL,
+    afirmaciones TEXT NOT NULL,
+    fallos INTEGER NOT NULL,
+    tokens_entrada INTEGER NOT NULL,
+    tokens_cache INTEGER NOT NULL,
+    tokens_salida INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS comparaciones (
+    historia INTEGER PRIMARY KEY REFERENCES notas (id),
+    notas TEXT NOT NULL,
+    disputas TEXT NOT NULL,
+    modelo TEXT,
+    cuando TEXT,
+    fallidas TEXT NOT NULL,
+    fallos INTEGER NOT NULL
+);
 """
 COLUMNAS = "url, fuente, titulo, texto, autor, fecha_declarada, visto_en, hash"
+# De una `notas n` y su enlace `e`, los datos de una Fila.
+FILA = (
+    "n.id, n.url, n.fuente, n.titulo, n.visto_en, e.original_id, e.tipo,"
+    " (SELECT count(*) FROM notas v WHERE v.url = n.url AND v.id <= n.id),"
+    " (SELECT count(*) FROM notas v WHERE v.url = n.url),"
+    " (SELECT min(v.id) FROM notas v WHERE v.url = n.url)"
+)
+CON_ENLACE = "LEFT JOIN enlaces e ON e.id = n.id"
 SELLADA = "EXISTS (SELECT 1 FROM hojas WHERE hojas.id = notas.id)"
 
 
@@ -96,15 +146,45 @@ def _nota(fila: tuple) -> Nota:
     )
 
 
+def _nota_legible(fila: tuple) -> Nota | None:
+    try:
+        return _nota(fila)
+    except (TypeError, ValueError):  # una fecha que no lo es
+        return None
+
+
 class AlmacenSQLite:
-    def __init__(self, ruta: str | Path, modelo: str | None = None):
+    def __init__(
+        self, ruta: str | Path, modelo: str | None = None, solo_lectura: bool = False
+    ):
         self._modelo = modelo or modelo_actual()
+        if solo_lectura:
+            self._abrir_lectura(Path(ruta))
+            return
         # Agrupar retiene el bloqueo de escritura más que los 5 s por omisión.
         self._db = sqlite3.connect(ruta, timeout=60)
         # lower() y LIKE de SQLite solo pliegan ASCII (no "Ú").
         self._db.create_function("plegar", 1, str.casefold, deterministic=True)
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(ESQUEMA)
+
+    def _abrir_lectura(self, ruta: Path) -> None:
+        if not ruta.exists():
+            raise SinBase
+        self._db = sqlite3.connect(
+            f"{ruta.absolute().as_uri()}?mode=ro", uri=True, timeout=5
+        )
+        try:
+            limite = time.monotonic() + SEGUNDOS_LECTURA
+            self._db.set_progress_handler(lambda: time.monotonic() > limite, 10_000)
+            self._db.create_function("plegar", 1, str.casefold, deterministic=True)
+            revisar_tablas({
+                nombre for (nombre,) in self._db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'")
+            })
+        except BaseException:
+            self._db.close()
+            raise
 
     def guardar(self, nota: Nota) -> int:
         visto = _utc(nota.visto_en)
@@ -338,11 +418,7 @@ class AlmacenSQLite:
             " ORDER BY id"
         )
         for id, *fila in filas:
-            try:
-                nota = _nota(fila)
-            except (TypeError, ValueError):  # una fecha que no lo es
-                nota = None
-            yield id, nota
+            yield id, _nota_legible(fila)
 
     def cuantas_sin_sellar(self) -> int:
         (cuantas,) = self._db.execute(
@@ -384,11 +460,250 @@ class AlmacenSQLite:
         ).fetchone()
         return fila and Hoja(*fila)
 
+    def guardar_recibo(self, recibo: Recibo) -> None:
+        with self._db:
+            self._db.execute(
+                "INSERT INTO anclajes (hash, lote, recibo, enviado_en)"
+                " VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (hash) DO UPDATE SET recibo = excluded.recibo",
+                (recibo.hash, recibo.lote, recibo.recibo, recibo.enviado_en),
+            )
+
+    def recibos(self) -> list[Recibo]:
+        filas = self._db.execute(
+            "SELECT hash, lote, recibo, enviado_en FROM anclajes ORDER BY lote, hash"
+        )
+        return [Recibo(*fila) for fila in filas]
+
+    def pagina(
+        self, texto: str = "", *, fuente: str | None = None, antiguas: bool = False,
+        limite: int = 20, desde: int = 0,
+    ) -> tuple[list[Resultado], int]:
+        buscado = texto.casefold()
+        en_titulo, en_texto = "instr(plegar(titulo), ?) > 0", "instr(plegar(texto), ?) > 0"
+        filtros, valores = [], []
+        if buscado:
+            filtros.append(f"({en_titulo} OR {en_texto})")
+            valores += [buscado] * 3
+        else:
+            en_titulo = "FALSE"
+        if fuente is not None:
+            filtros.append("fuente = ?")
+            valores.append(fuente)
+        donde = "WHERE " + " AND ".join(filtros) if filtros else ""
+        orden = "ASC" if antiguas else "DESC"
+        filas = self._db.execute(
+            f"WITH coincidentes AS (SELECT id, visto_en, {en_titulo} AS en_titulo"
+            f" FROM notas {donde}),"
+            " tramo AS (SELECT * FROM coincidentes"
+            f" ORDER BY visto_en {orden}, id {orden} LIMIT ? OFFSET ?)"
+            f" SELECT {FILA}, n.texto, t.en_titulo,"
+            " (SELECT count(*) FROM coincidentes)"
+            f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
+            f" ORDER BY n.visto_en {orden}, n.id {orden}",
+            (*valores, limite, desde),
+        ).fetchall()
+        total = filas[0][-1] if filas else 0
+        return [
+            Resultado(id, url, medio, titulo, datetime.fromisoformat(visto), *resto,
+                      bool(hallado))
+            for id, url, medio, titulo, visto, *resto, hallado, _ in filas
+        ], total
+
+    def _filas_de(self, resto: str, valores: tuple) -> list[Fila]:
+        filas = self._db.execute(
+            f"SELECT {FILA} FROM notas n {CON_ENLACE} {resto}", valores
+        )
+        return [
+            Fila(id, url, fuente, titulo, datetime.fromisoformat(visto), *otros)
+            for id, url, fuente, titulo, visto, *otros in filas
+        ]
+
+    def fila(self, id: int) -> Fila | None:
+        return next(iter(self._filas_de("WHERE n.id = ?", (id,))), None)
+
+    def derivadas(self, id: int, limite: int) -> list[Fila]:
+        return self._filas_de(
+            "WHERE e.original_id = ? ORDER BY n.visto_en, n.id LIMIT ?", (id, limite)
+        )
+
+    def versiones_de(self, id: int) -> list[tuple[int, Nota | None]]:
+        filas = self._db.execute(
+            f"SELECT id, {COLUMNAS} FROM notas"
+            " WHERE url = (SELECT url FROM notas WHERE id = ?) ORDER BY id",
+            (id,),
+        )
+        return [(id, _nota_legible(fila)) for id, *fila in filas]
+
+    def medios(self) -> list[Medio]:
+        filas = self._db.execute(
+            "SELECT fuente, count(DISTINCT url), count(*), min(visto_en), max(visto_en)"
+            " FROM notas GROUP BY fuente"
+        )
+        return [
+            Medio(nombre, notas, versiones, datetime.fromisoformat(primera),
+                  datetime.fromisoformat(ultima))
+            for nombre, notas, versiones, primera, ultima in filas
+        ]
+
+    def historias_recientes(
+        self, min_fuentes: int, antes: tuple[int, datetime] | None, limite: int
+    ) -> list[tuple[int, datetime]]:
+        corte, valores = "", [min_fuentes]
+        if antes is not None:
+            corte = "AND (max(n.visto_en), t.historia) < (?, ?)"
+            valores += [_utc(antes[1]), antes[0]]
+        filas = self._db.execute(
+            "SELECT t.historia, max(n.visto_en) FROM temas t JOIN notas n ON n.id = t.id"
+            f" GROUP BY t.historia HAVING count(DISTINCT n.fuente) >= ? {corte}"
+            " ORDER BY max(n.visto_en) DESC, t.historia DESC LIMIT ?",
+            (*valores, limite),
+        )
+        return [(id, datetime.fromisoformat(ultima)) for id, ultima in filas]
+
+    def miembros_de(self, historias: list[int]) -> list[Miembro]:
+        filas = self._db.execute(
+            f"SELECT {FILA}, t.historia, t.puntaje, t.asignada_en"
+            f" FROM temas t JOIN notas n ON n.id = t.id {CON_ENLACE}"
+            " WHERE t.historia IN (SELECT value FROM json_each(?))"
+            " ORDER BY n.visto_en, n.id",
+            (json.dumps(historias),),
+        )
+        return [
+            Miembro(id, url, fuente, titulo, datetime.fromisoformat(visto), *resto,
+                    datetime.fromisoformat(asignada))
+            for id, url, fuente, titulo, visto, *resto, asignada in filas
+        ]
+
+    def historia_de(self, id: int) -> int | None:
+        fila = self._db.execute(
+            "SELECT historia FROM temas WHERE id = ?", (id,)
+        ).fetchone()
+        return fila and fila[0]
+
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         with self._db:
             self._db.execute(
                 "INSERT INTO errores (cuando, fuente, mensaje) VALUES (?, ?, ?)",
                 (_utc(datetime.now(timezone.utc)), guardable(fuente), guardable(mensaje)),
+            )
+
+    def registrar_ausencia(self, url: str, estado: int, cuando: datetime) -> None:
+        with self._db:
+            self._db.execute(
+                "INSERT INTO ausencias (url, estado, primera, ultima, veces)"
+                " VALUES (?, ?, ?, ?, 1)"
+                " ON CONFLICT (url) WHERE vuelta IS NULL DO UPDATE SET"
+                " estado = excluded.estado, ultima = excluded.ultima,"
+                " veces = ausencias.veces + 1",
+                (url, estado, _utc(cuando), _utc(cuando)),
+            )
+
+    def registrar_vuelta(self, url: str, cuando: datetime) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE ausencias SET vuelta = ? WHERE url = ? AND vuelta IS NULL",
+                (_utc(cuando), url),
+            )
+
+    def ausencias(self, fuente: str | None = None) -> list[Ausencia]:
+        filtro = "" if fuente is None else "WHERE n.fuente = ?"
+        filas = self._db.execute(
+            "SELECT n.id, n.url, n.fuente, n.titulo, a.estado, a.primera, a.ultima,"
+            " a.veces, a.vuelta FROM ausencias a JOIN notas n"
+            " ON n.id = (SELECT max(id) FROM notas WHERE url = a.url)"
+            f" {filtro} ORDER BY a.primera, a.id",
+            () if fuente is None else (fuente,),
+        )
+        return [
+            Ausencia(*datos, datetime.fromisoformat(primera),
+                     datetime.fromisoformat(ultima), veces,
+                     vuelta and datetime.fromisoformat(vuelta))
+            for *datos, primera, ultima, veces, vuelta in filas
+        ]
+
+    def ediciones(self, fuente: str | None = None) -> list[Edicion]:
+        filtro = "" if fuente is None else "AND fuente = ?"
+        filas = self._db.execute(
+            "WITH numeradas AS (SELECT id,"
+            "  lag(id) OVER por_url AS anterior_id, url, fuente, titulo,"
+            "  lag(titulo) OVER por_url AS titulo_anterior, visto_en,"
+            "  row_number() OVER por_url AS version"
+            "  FROM notas WINDOW por_url AS (PARTITION BY url ORDER BY id))"
+            f" SELECT * FROM numeradas WHERE version > 1 {filtro}"
+            " ORDER BY visto_en, id",
+            () if fuente is None else (fuente,),
+        )
+        return [
+            Edicion(*datos, datetime.fromisoformat(visto), version)
+            for *datos, visto, version in filas
+        ]
+
+    def notas_por_medio(self) -> dict[str, int]:
+        filas = self._db.execute(
+            "SELECT fuente, count(DISTINCT url) FROM notas GROUP BY fuente"
+        )
+        return dict(filas.fetchall())
+
+    def extracciones(self, notas: list[int]) -> dict[int, Extraccion]:
+        filas = self._db.execute(
+            "SELECT nota, modelo, cuando, afirmaciones, fallos, tokens_entrada,"
+            " tokens_cache, tokens_salida FROM extracciones"
+            " WHERE nota IN (SELECT value FROM json_each(?))",
+            (json.dumps(notas),),
+        )
+        return {
+            nota: Extraccion(
+                nota, modelo, datetime.fromisoformat(cuando),
+                [Afirmacion(*par) for par in json.loads(afirmaciones)], *resto,
+            )
+            for nota, modelo, cuando, afirmaciones, *resto in filas
+        }
+
+    def guardar_extraccion(self, extraccion: Extraccion) -> None:
+        e = extraccion
+        with self._db:
+            self._db.execute(
+                "INSERT INTO extracciones (nota, modelo, cuando, afirmaciones, fallos,"
+                " tokens_entrada, tokens_cache, tokens_salida)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (nota) DO UPDATE SET modelo = excluded.modelo,"
+                " cuando = excluded.cuando, afirmaciones = excluded.afirmaciones,"
+                " fallos = excluded.fallos, tokens_entrada = excluded.tokens_entrada,"
+                " tokens_cache = excluded.tokens_cache,"
+                " tokens_salida = excluded.tokens_salida"
+                " WHERE extracciones.fallos > 0",
+                (e.nota, e.modelo, _utc(e.cuando),
+                 json.dumps([[a.tipo, a.cita] for a in e.afirmaciones]), e.fallos,
+                 e.tokens_entrada, e.tokens_cache, e.tokens_salida),
+            )
+
+    def comparacion(self, historia: int) -> Comparacion | None:
+        fila = self._db.execute(
+            "SELECT notas, disputas, modelo, cuando, fallidas, fallos"
+            " FROM comparaciones WHERE historia = ?",
+            (historia,),
+        ).fetchone()
+        if fila is None:
+            return None
+        notas, disputas, modelo, cuando, fallidas, fallos = fila
+        return Comparacion(
+            historia, json.loads(notas), json.loads(disputas), modelo,
+            cuando and datetime.fromisoformat(cuando), json.loads(fallidas), fallos,
+        )
+
+    def guardar_comparacion(self, comparacion: Comparacion) -> None:
+        c = comparacion
+        with self._db:
+            self._db.execute(
+                "INSERT INTO comparaciones (historia, notas, disputas, modelo, cuando,"
+                " fallidas, fallos) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (historia) DO UPDATE SET notas = excluded.notas,"
+                " disputas = excluded.disputas, modelo = excluded.modelo,"
+                " cuando = excluded.cuando, fallidas = excluded.fallidas,"
+                " fallos = excluded.fallos",
+                (c.historia, json.dumps(c.notas), json.dumps(c.disputas), c.modelo,
+                 c.cuando and _utc(c.cuando), json.dumps(c.fallidas), c.fallos),
             )
 
     def cerrar(self) -> None:

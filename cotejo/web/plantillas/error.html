@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block titulo %}Error {{ estado }}{% endblock %}
+{% block contenido %}
+<p class="migas">Error {{ estado }}</p>
+<h1>{{ mensaje }}</h1>
+<p><a href="/">Ir a las historias</a> o <a href="/buscar">buscar una nota</a>.</p>
+{% endblock %}
