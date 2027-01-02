@@ -49,7 +49,9 @@ colapsados). Por tanto:
 Los umbrales de «parecida» e historia se revisaron con pares **etiquetados por un
 agente de IA, no por una persona**, sobre notas de un solo día. El detalle y los
 resultados están en [«Copia» y «parecida»](../README.md#copia-y-parecida) y en
-[Historias](../README.md#historias-capa-2). No hay una evaluación humana, ni una
+[Historias](../README.md#historias-capa-2). Una segunda medición, con 29 historias
+también etiquetadas por un agente, está en [evaluacion.md](evaluacion.md): no
+justificó cambiar ningún valor. No hay una evaluación humana, ni una
 tasa de error válida fuera de esa muestra.
 
 «Medios independientes» es un conteo automático: una versión, copia o parecida no
