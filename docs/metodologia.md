@@ -30,8 +30,9 @@ colapsados). Por tanto:
 - las revisitas ocurren en las rondas, entre 6 y 48 horas después de la primera
   vez que se vio la URL. Un cambio posterior no se ve, y tampoco uno que se
   deshaga entre dos visitas;
-- que una nota desaparezca del medio no crea ningún registro de borrado; si la
-  revisita falla, queda en `errores`;
+- que una nota desaparezca solo se anota si una revisita responde 404 o 410 (ver
+  [Análisis](analisis.md)); cualquier otro fallo de la revisita, también que
+  redirija a otra página, queda solo en `errores`;
 - un aviso, captcha o muro servido con estado 200 puede guardarse como si fuera
   el texto, y parecer un cambio del medio. Lee la versión antes de afirmar nada.
 
