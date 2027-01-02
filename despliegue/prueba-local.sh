@@ -55,6 +55,17 @@ if docker compose exec -T rondas python -c 'import socket; socket.create_connect
 fi
 [[ $(consulta "SELECT rolsuper FROM pg_roles WHERE rolname = 'cotejo'") == f ]] || fallar "cotejo es superusuario"
 
+paso "La imagen tal cual no llega a la red interna"
+docker compose exec -T -e OBSCURA_ALLOW_PRIVATE_NETWORK=1 rondas python -c '
+from urllib.error import URLError
+from cotejo.cortesia import abrir
+from cotejo.red import DireccionNoPermitida
+try:
+    with abrir("http://medio:8080/feed"):
+        raise SystemExit(1)
+except URLError as error:
+    raise SystemExit(not isinstance(error.reason, DireccionNoPermitida))' || fallar "la imagen llegó a una dirección privada"
+
 paso "Una ronda de verdad contra el medio inventado"
 esperar 180 "la ronda no terminó" ronda_terminada
 docker compose logs --no-log-prefix rondas

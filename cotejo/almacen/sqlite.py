@@ -10,7 +10,7 @@ from pathlib import Path
 
 from cotejo.almacen.base import (
     SEGUNDOS_LECTURA, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
-    Recibo, Resultado, SinBase, SinVectores, revisar_tablas,
+    Recibo, Resultado, SinBase, SinVectores, guardable, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
@@ -585,7 +585,7 @@ class AlmacenSQLite:
         with self._db:
             self._db.execute(
                 "INSERT INTO errores (cuando, fuente, mensaje) VALUES (?, ?, ?)",
-                (_utc(datetime.now(timezone.utc)), fuente, mensaje),
+                (_utc(datetime.now(timezone.utc)), guardable(fuente), guardable(mensaje)),
             )
 
     def registrar_ausencia(self, url: str, estado: int, cuando: datetime) -> None:

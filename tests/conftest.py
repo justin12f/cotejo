@@ -6,14 +6,18 @@ desechable). Cada prueba usa su propio esquema y lo borra al terminar.
 """
 
 import os
+import resource
 import uuid
 from email.message import Message
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+from threading import Thread
 from urllib.error import HTTPError
 
 import pytest
 
 from cotejo import cortesia
+from cotejo import red as modulo_red
 from cotejo.almacen import abrir
 
 
@@ -129,6 +133,78 @@ def red(monkeypatch):
     falsa = Red()
     monkeypatch.setattr(cortesia, "urlopen", falsa)
     return falsa
+
+
+@pytest.fixture
+def tope_memoria():
+    """La prueba no puede pedir más de 500 MB sobre lo que ya usa el proceso."""
+    with open("/proc/self/status") as estado:
+        [datos] = [int(x.split()[1]) * 1024 for x in estado if x.startswith("VmData")]
+    suave, duro = resource.getrlimit(resource.RLIMIT_DATA)
+    resource.setrlimit(resource.RLIMIT_DATA, (datos + 500 * 1024**2, duro))
+    yield
+    resource.setrlimit(resource.RLIMIT_DATA, (suave, duro))
+
+
+class Sitio(ThreadingHTTPServer):
+    """Servidor en 127.0.0.1. `rutas`: qué hace con cada una; anota lo pedido."""
+
+    daemon_threads = True
+
+    def __init__(self, direccion="127.0.0.1"):
+        super().__init__((direccion, 0), _Pagina)
+        self.rutas = {}  # ruta -> función que recibe el manejador
+        self.pedidas = []
+        self.lugar = (direccion, self.server_port)
+        self.base = f"http://{direccion}:{self.server_port}"
+
+    def handle_error(self, *args):
+        pass  # el cliente cortó
+
+
+class _Pagina(BaseHTTPRequestHandler):
+    def _atender(self):
+        self.server.pedidas.append((self.command, self.path))
+        largo = int(self.headers.get("Content-Length", 0))
+        self.cuerpo = self.rfile.read(largo)
+        self.server.rutas.get(self.path, _Pagina.responder)(self)
+
+    do_GET = do_POST = _atender
+
+    def responder(self, cuerpo=b"hola", estado=200, **cabeceras):
+        self.send_response(estado)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        for nombre, valor in cabeceras.items():
+            self.send_header(nombre, valor)
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def servir(monkeypatch):
+    """Abre servidores de verdad y deja a `cotejo.red` llegar a los públicos."""
+    sitios = []
+
+    def abrir_sitio(direccion="127.0.0.1", publico=True):
+        sitio = Sitio(direccion)
+        sitios.append(sitio)
+        Thread(target=sitio.serve_forever, args=(0.02,), daemon=True).start()
+        if publico:
+            monkeypatch.setattr(
+                modulo_red,
+                "_EXCEPCIONES_DE_PRUEBA",
+                modulo_red._EXCEPCIONES_DE_PRUEBA | {sitio.lugar},
+            )
+        return sitio
+
+    monkeypatch.setattr(cortesia, "urlopen", modulo_red.urlopen)
+    yield abrir_sitio
+    for sitio in sitios:
+        sitio.shutdown()
+        sitio.server_close()
 
 
 @pytest.fixture(autouse=True)

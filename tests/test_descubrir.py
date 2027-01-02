@@ -131,3 +131,68 @@ def test_error_del_lector_de_rss_lanza_error_fuente(monkeypatch):
 
     with pytest.raises(ErrorFuente, match="Ejemplo: RSS ilegible"):
         descubrir(FUENTE)
+
+
+def rss(*enlaces):
+    items = "".join(f"<item><link>{enlace}</link></item>" for enlace in enlaces)
+    return f'<rss version="2.0"><channel>{items}</channel></rss>'.encode()
+
+
+@pytest.mark.parametrize(
+    "malo",
+    ["https://medio.example/a&#0;b", "https://medio.example/a&#1;b",
+     "https://medio.example/a&#x9b;b", "https://medio.example/" + "a" * 3000],
+    ids=["nul", "c0", "c1", "larga"],
+)
+def test_se_omite_un_enlace_que_no_se_puede_guardar(monkeypatch, malo):
+    bueno = "https://medio.example/bueno"
+    monkeypatch.setattr(modulo, "_bajar", lambda url: rss(malo, bueno))
+
+    enlaces = descubrir(FUENTE)
+
+    assert enlaces[-1] == bueno
+    assert all(enlace.isprintable() and len(enlace) < 3000 for enlace in enlaces)
+    "".join(enlaces).encode()
+
+
+def test_maximo_de_enlaces_por_rss(monkeypatch):
+    todos = [f"https://medio.example/{i}" for i in range(modulo.MAXIMO_ENLACES + 5)]
+    monkeypatch.setattr(modulo, "_bajar", lambda url: rss(*todos))
+
+    assert descubrir(FUENTE) == todos[: modulo.MAXIMO_ENLACES]
+
+
+def test_un_rss_sin_fin_no_agota_la_memoria(servir, tope_memoria):
+    sitio = servir()
+
+    def sin_fin(pagina):
+        pagina.send_response(200)
+        pagina.end_headers()
+        while True:
+            pagina.wfile.write(b"x" * 1_000_000)
+
+    sitio.rutas["/feed"] = sin_fin
+
+    with pytest.raises(ErrorFuente, match="pasa de"):
+        descubrir(Fuente("Ejemplo", f"{sitio.base}/feed"))
+
+
+def test_un_rss_que_redirige_a_la_red_interna_no_se_pide(servir):
+    sitio, interno = servir(), servir(publico=False)
+    sitio.rutas["/robots.txt"] = lambda p: p.responder(b"")
+    sitio.rutas["/feed"] = lambda p: p.responder(
+        estado=302, Location=f"{interno.base}/accion"
+    )
+
+    with pytest.raises(ErrorFuente, match="pública"):
+        descubrir(Fuente("Ejemplo", f"{sitio.base}/feed"))
+
+    assert interno.pedidas == []
+
+
+def test_un_rss_que_atasca_al_lector_lanza_error_fuente(monkeypatch):
+    monkeypatch.setattr(modulo, "PLAZO_LECTOR", 0)
+    monkeypatch.setattr(modulo, "_bajar", lambda url: rss("https://medio.example/a"))
+
+    with pytest.raises(ErrorFuente, match="RSS ilegible"):
+        descubrir(FUENTE)

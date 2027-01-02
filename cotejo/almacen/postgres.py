@@ -9,7 +9,7 @@ import psycopg
 
 from cotejo.almacen.base import (
     SEGUNDOS_LECTURA, TABLAS, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
-    Recibo, Resultado, SinVectores, revisar_tablas,
+    Recibo, Resultado, SinVectores, guardable, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
@@ -596,7 +596,7 @@ class AlmacenPostgres:
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         self._db.execute(
             "INSERT INTO errores (cuando, fuente, mensaje) VALUES (%s, %s, %s)",
-            (datetime.now(timezone.utc), fuente, mensaje),
+            (datetime.now(timezone.utc), guardable(fuente), guardable(mensaje)),
         )
 
     def registrar_ausencia(self, url: str, estado: int, cuando: datetime) -> None:

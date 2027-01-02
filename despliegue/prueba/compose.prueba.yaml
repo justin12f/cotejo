@@ -11,7 +11,7 @@ services:
     depends_on:
       medio:
         condition: service_started
-    environment:
-      OBSCURA_ALLOW_PRIVATE_NETWORK: "1"
-    volumes: ["./despliegue/prueba/fuentes.toml:/app/fuentes.toml:ro"]
+    volumes:
+      - ./despliegue/prueba/fuentes.toml:/app/fuentes.toml:ro
+      - ./despliegue/prueba/cotejo_prueba.py:/opt/cotejo/bin/cotejo:ro
     networks: !override [datos]

@@ -18,10 +18,15 @@ with warnings.catch_warnings():
     )
     import trafilatura
 
+from cotejo.aislar import aislar
 from cotejo.modelos import Nota
 
 # Con menos texto suele ser una página de error, un muro de pago o un cascarón.
 MINIMO_CARACTERES = 200
+
+MAXIMO_HTML = 5_000_000  # caracteres
+PLAZO_SEGUNDOS = 30
+MEMORIA = 512 * 1024**2  # bytes
 
 # htmldate mira, en este orden: metadatos, JSON-LD, la dirección de la página y
 # marcas o fechas completas del cuerpo. Lo último es una conjetura: no todo lo
@@ -118,4 +123,13 @@ def limpiar(html: str, url: str, fuente: str, visto_en: datetime) -> Nota | None
         fecha_declarada=_fecha_declarada(html, url),
         visto_en=visto_en,
         hash=hashlib.sha256(normalizado.encode("utf-8")).hexdigest(),
+    )
+
+
+def limpiar_aparte(html: str, url: str, fuente: str, visto_en: datetime) -> Nota | None:
+    """`limpiar` en otro proceso: una página no puede detener la ronda."""
+    if len(html) > MAXIMO_HTML:
+        raise ValueError(f"la página pasa de {MAXIMO_HTML} caracteres")
+    return aislar(
+        limpiar, html, url, fuente, visto_en, plazo=PLAZO_SEGUNDOS, memoria=MEMORIA
     )

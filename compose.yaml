@@ -82,8 +82,8 @@ services:
       - ./fuentes.toml:/app/fuentes.toml:ro
       - estado:/estado
     networks: [datos, salida]
-    mem_limit: ${COTEJO_MEM_RONDAS:-1024m}
-    memswap_limit: ${COTEJO_MEM_RONDAS:-1024m}  # igual a la memoria: sin intercambio
+    mem_limit: ${COTEJO_MEM_RONDAS:-1280m}
+    memswap_limit: ${COTEJO_MEM_RONDAS:-1280m}  # igual a la memoria: sin intercambio
     cpus: ${COTEJO_CPU_RONDAS:-1.0}
 
   # Opcional: docker compose --profile ollama up -d
@@ -102,8 +102,8 @@ services:
       OLLAMA_MAX_LOADED_MODELS: 1
     volumes:
       - ollama:/root/.ollama
-    mem_limit: ${COTEJO_MEM_OLLAMA:-2560m}
-    memswap_limit: ${COTEJO_MEM_OLLAMA:-2560m}  # igual a la memoria: sin intercambio
+    mem_limit: ${COTEJO_MEM_OLLAMA:-2304m}
+    memswap_limit: ${COTEJO_MEM_OLLAMA:-2304m}  # igual a la memoria: sin intercambio
     cpus: ${COTEJO_CPU_OLLAMA:-1.0}
 
 networks:

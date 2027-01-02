@@ -37,7 +37,9 @@ flowchart TD
 6. Sella lo nuevo.
 
 Un error en una nota o en un medio se anota en la tabla `errores` y la ronda
-sigue. Un 429, o tres 403 seguidos, cierran ese sitio durante la ronda.
+sigue. Un 429, tres 403 seguidos o pedir más de 60 segundos entre peticiones
+cierran ese sitio durante la ronda. Cada medio tiene también un tope de intentos y
+de tiempo ([topes](../README.md#topes)).
 
 ## Módulos (`cotejo/`)
 
@@ -48,7 +50,10 @@ sigue. Un 429, o tres 403 seguidos, cierran ese sitio durante la ronda.
 | `fuentes.py` | Lee `fuentes.toml` |
 | `descubrir.py` | Enlaces del RSS; quita rastreo (`utm_*`, `fbclid`, `gclid`) y fragmento |
 | `cortesia.py` | `robots.txt` (RFC 9309), pausas y agente `cotejo/0.1` |
+| `red.py` | Conexiones solo a direcciones públicas, con un plazo total |
 | `descargar.py` | Comprueba la URL y pide la página con `obscura mcp` |
+| `salida.py` | Proxy local por el que sale Obscura: solo llega al sitio de la página |
+| `aislar.py` | Corre la limpieza y la lectura del RSS aparte, con tope de tiempo y memoria |
 | `limpiar.py` | Extrae con trafilatura y htmldate; calcula el hash del texto |
 | `deduplicar.py` | Compara con lo archivado |
 | `embeddings.py` | Vectores con Ollama en `127.0.0.1`, sin proxies |

@@ -6,6 +6,7 @@ Lo que devuelve el falso es lo observado con `obscura mcp` 0.3.0;
 
 import json
 import subprocess
+import sys
 from email.message import Message
 from http.client import InvalidURL
 from io import BytesIO
@@ -29,7 +30,7 @@ def estado_http(url, codigo):
 
 @pytest.fixture
 def ejecutar(monkeypatch):
-    """Reemplaza subprocess.run y anota cada llamada."""
+    """Reemplaza la ejecución de obscura y anota cada llamada."""
 
     class Falso:
         codigo, error, excepcion = 0, "", None
@@ -41,8 +42,8 @@ def ejecutar(monkeypatch):
         def __init__(self):
             self.llamadas = []
 
-        def __call__(self, comando, **opciones):
-            self.llamadas.append((comando, opciones))
+        def __call__(self, comando, entrada):
+            self.llamadas.append((comando, entrada))
             if self.excepcion:
                 raise self.excepcion
             salida = self.salida
@@ -53,7 +54,7 @@ def ejecutar(monkeypatch):
             )
 
         def mensajes(self):
-            entrada = self.llamadas[-1][1]["input"]
+            entrada = self.llamadas[-1][1]
             return [json.loads(linea) for linea in entrada.splitlines()]
 
         def pedida(self):
@@ -98,17 +99,17 @@ def ejecutar(monkeypatch):
             return "\n".join(lineas) + "\n"
 
     falso = Falso()
-    monkeypatch.setattr(subprocess, "run", falso)
+    monkeypatch.setattr(descargar, "_ejecutar", falso)
     return falso
 
 
 def test_devuelve_el_html_de_obscura(ejecutar):
     assert obscura(URL) == HTML
 
-    ((comando, opciones),) = ejecutar.llamadas
-    assert comando == ["obscura", "mcp", "--user-agent", "cotejo/0.1"]
-    assert opciones["timeout"] == 60
-    assert not opciones.get("shell")
+    ((comando, _),) = ejecutar.llamadas
+    assert comando[:5] == ["obscura", "mcp", "--user-agent", "cotejo/0.1", "--proxy"]
+    assert comando[5].startswith("http://127.0.0.1:")
+    assert len(comando) == 6
     assert ejecutar.pedida() == URL
 
 
@@ -428,3 +429,70 @@ def test_un_429_en_robots_conserva_el_estado_y_no_queda_en_cache(red, ejecutar):
 
     del red.errores[ROBOTS]
     assert obscura(URL) == HTML
+
+
+def python(guion, entrada=""):
+    return descargar._ejecutar([sys.executable, "-c", guion], entrada)
+
+
+def test_ejecutar_devuelve_salida_codigo_y_final_de_los_avisos():
+    proceso = python(
+        "import sys; print(input()); print('a' * 300_000 + 'fin', file=sys.stderr);"
+        "sys.exit(4)",
+        "año\n",
+    )
+
+    assert (proceso.stdout, proceso.returncode) == ("año\n", 4)
+    assert proceso.stderr.strip().endswith("fin")
+    assert len(proceso.stderr) < 10_000
+
+
+def test_ejecutar_tolera_que_no_lea_la_entrada():
+    assert python("import os; os._exit(3)", "x" * 1_000_000).returncode == 3
+
+
+def test_ejecutar_corta_una_salida_sin_fin(monkeypatch, tope_memoria):
+    monkeypatch.setattr(descargar, "MAXIMO_SALIDA", 1_000_000)
+
+    with pytest.raises(ValueError, match="demasiados datos"):
+        python("while True: print('x' * 1000)")
+
+
+def test_ejecutar_tiene_plazo(monkeypatch):
+    monkeypatch.setattr(descargar, "ESPERA_SEGUNDOS", 0.3)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        python("import time; print('algo', flush=True); time.sleep(60)")
+
+
+def test_ejecutar_limita_la_memoria(monkeypatch):
+    monkeypatch.setattr(descargar, "MEMORIA", 200 * 1024**2)
+
+    # input(): el límite llega antes que la entrada.
+    proceso = python("input(); bytearray(400 * 1024**2)", "ya\n")
+
+    assert "MemoryError" in proceso.stderr
+
+
+def test_ejecutar_no_pasa_credenciales_ni_abre_otra_salida(monkeypatch):
+    for nombre in ("COTEJO_DB", "no_proxy", "HTTPS_PROXY", "OBSCURA_ALLOW_PRIVATE_NETWORK"):
+        monkeypatch.setenv(nombre, "valor")
+
+    entorno = python("import os; print(list(os.environ))").stdout
+
+    assert "PATH" in entorno
+    assert not any(x in entorno for x in ("COTEJO", "proxy", "PROXY", "PRIVATE"))
+
+
+def test_una_redireccion_interna_no_llega_a_pedirse(servir, ejecutar):
+    sitio, interno = servir(), servir(publico=False)
+    sitio.rutas["/robots.txt"] = lambda p: p.responder(b"")
+    sitio.rutas["/nota"] = lambda p: p.responder(
+        estado=302, Location=f"{interno.base}/accion"
+    )
+
+    with pytest.raises(ErrorDescarga, match="pública"):
+        obscura(f"{sitio.base}/nota")
+
+    assert interno.pedidas == []
+    assert ejecutar.llamadas == []

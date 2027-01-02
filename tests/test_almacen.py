@@ -321,3 +321,10 @@ def test_buscar_pliega_como_casefold(almacen):
     almacen.guardar(nota(titulo="STRASSE"))
 
     assert len(almacen.buscar("straße")) == 1
+
+
+def test_un_error_con_caracteres_que_la_base_no_admite_se_registra(almacen):
+    almacen.registrar_error("Una\0", "https://una.mx/a\0b\ud800: fallo")
+
+    filas = almacen._db.execute("SELECT fuente, mensaje FROM errores").fetchall()
+    assert [tuple(fila) for fila in filas] == [("Una", "https://una.mx/ab?: fallo")]
