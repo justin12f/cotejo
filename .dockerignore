@@ -6,6 +6,7 @@
 !cotejo
 !despliegue/ronda.sh
 !despliegue/rondas.sh
+!despliegue/historico.sh
 !despliegue/restricciones.txt
 **/__pycache__
 **/*.db

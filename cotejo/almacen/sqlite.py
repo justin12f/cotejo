@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cotejo.almacen.base import (
-    SEGUNDOS_LECTURA, Excluida, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
+    SEGUNDOS_LECTURA, BaseAntigua, Excluida, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
     Recibo, Resultado, SinBase, SinVectores, guardable, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS notas (
     visto_en TEXT NOT NULL,
     hash TEXT NOT NULL,
     vector TEXT,
-    modelo TEXT
+    modelo TEXT,
+    del_archivo INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS notas_url ON notas (url);
 CREATE INDEX IF NOT EXISTS notas_hash ON notas (hash);
@@ -201,6 +202,14 @@ class AlmacenSQLite:
         self._funciones()
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(ESQUEMA)
+        if not self._tiene_archivo():
+            self._db.execute(
+                "ALTER TABLE notas ADD COLUMN del_archivo INTEGER NOT NULL DEFAULT 0"
+            )
+
+    def _tiene_archivo(self) -> bool:
+        return any(c[1] == "del_archivo" for c in self._db.execute(
+            "PRAGMA table_info(notas)"))
 
     def _funciones(self) -> None:
         # lower() y LIKE de SQLite solo pliegan ASCII (no "Ú").
@@ -223,11 +232,13 @@ class AlmacenSQLite:
                 nombre for (nombre,) in self._db.execute(
                     "SELECT name FROM sqlite_master WHERE type = 'table'")
             })
+            if not self._tiene_archivo():
+                raise BaseAntigua("notas.del_archivo")
         except BaseException:
             self._db.close()
             raise
 
-    def guardar(self, nota: Nota) -> int:
+    def guardar(self, nota: Nota, del_archivo: bool = False) -> int:
         visto = _utc(nota.visto_en)
         declarada = nota.fecha_declarada and nota.fecha_declarada.isoformat()
         with self._db:
@@ -245,12 +256,14 @@ class AlmacenSQLite:
             # sellada no puede pasar a otra.
             cursor = self._db.execute(
                 "INSERT INTO notas (id, url, fuente, titulo, texto, autor,"
-                " fecha_declarada, visto_en, hash) VALUES (1 + max("
+                " fecha_declarada, visto_en, hash, del_archivo) VALUES (1 + max("
                 "(SELECT coalesce(max(id), 0) FROM notas),"
-                " (SELECT coalesce(max(id), 0) FROM hojas)), ?, ?, ?, ?, ?, ?, ?, ?)",
+                " (SELECT coalesce(max(id), 0) FROM hojas)), ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (nota.url, nota.fuente, nota.titulo, nota.texto, nota.autor,
-                 declarada, visto, nota.hash),
+                 declarada, visto, nota.hash, del_archivo),
             )
+            if del_archivo:  # sin visita anotada no se revisita
+                return cursor.lastrowid
             self._db.execute(
                 "INSERT INTO visitas (url, primera, ultima) VALUES (?, ?, ?)"
                 " ON CONFLICT (url) DO UPDATE SET ultima = max(ultima, excluded.ultima)",
@@ -285,6 +298,14 @@ class AlmacenSQLite:
             "SELECT clave, cuando FROM exclusiones ORDER BY cuando, clave"
         )
         return [(hash, datetime.fromisoformat(cuando)) for hash, cuando in filas]
+
+    def del_archivo(self, ids: list[int]) -> set[int]:
+        filas = self._db.execute(
+            "SELECT id FROM notas WHERE del_archivo"
+            " AND id IN (SELECT value FROM json_each(?))",
+            (json.dumps(ids),),
+        )
+        return {id for (id,) in filas}
 
     def versiones(self, url: str) -> list[Nota]:
         filas = self._db.execute(
@@ -325,6 +346,7 @@ class AlmacenSQLite:
         filas = self._db.execute(
             "SELECT id, vector FROM notas"
             " WHERE vector IS NOT NULL AND modelo = ? AND visto_en >= ?"
+            " AND NOT del_archivo"
             " ORDER BY visto_en, id",
             (self._modelo, _utc(desde)),
         )
@@ -332,7 +354,8 @@ class AlmacenSQLite:
 
     def sin_vector(self) -> list[int]:
         filas = self._db.execute(
-            "SELECT id FROM notas WHERE vector IS NULL OR modelo IS NOT ?"
+            "SELECT id FROM notas WHERE (vector IS NULL OR modelo IS NOT ?)"
+            " AND NOT del_archivo"
             " ORDER BY id DESC",
             (self._modelo,),
         )
@@ -406,7 +429,8 @@ class AlmacenSQLite:
                 "SELECT n.id, min(n.id) OVER (PARTITION BY n.url), e.original_id,"
                 " n.visto_en, n.vector IS NOT NULL AND n.modelo IS ?, t.historia"
                 " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
-                " LEFT JOIN temas t ON t.id = n.id ORDER BY n.visto_en, n.id",
+                " LEFT JOIN temas t ON t.id = n.id WHERE NOT n.del_archivo"
+                " ORDER BY n.visto_en, n.id",
                 (self._modelo,),
             )
             yield [
@@ -563,15 +587,17 @@ class AlmacenSQLite:
         orden = "ASC" if antiguas else "DESC"
         filas = self._db.execute(
             # MATERIALIZED: que `donde` no se calcule dos veces.
-            f"WITH todas AS MATERIALIZED (SELECT id, fuente, instante(visto_en) AS visto,"
+            f"WITH todas AS MATERIALIZED (SELECT id, fuente, del_archivo,"
+            " instante(visto_en) AS visto,"
             f" {donde} AS donde FROM notas),"
             f" coincidentes AS (SELECT * FROM todas {filtro}),"
             " tramo AS (SELECT * FROM coincidentes"
-            f" ORDER BY visto IS NULL, visto {orden}, id {orden} LIMIT ? OFFSET ?)"
+            f" ORDER BY del_archivo, visto IS NULL, visto {orden}, id {orden}"
+            " LIMIT ? OFFSET ?)"
             f" SELECT {FILA}, n.texto, t.donde = 1,"
             " (SELECT count(*) FROM coincidentes)"
             f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
-            f" ORDER BY t.visto IS NULL, t.visto {orden}, n.id {orden}",
+            f" ORDER BY t.del_archivo, t.visto IS NULL, t.visto {orden}, n.id {orden}",
             (*valores, limite, desde),
         ).fetchall()
         total = filas[0][-1] if filas else 0

@@ -26,6 +26,7 @@ from cotejo.embeddings import embeber
 from cotejo.exportar.comando import NoExportado, exportar, registrar
 from cotejo.fuentes import leer_fuentes
 from cotejo.navegador import navegador
+from cotejo.historico import MINIMO_LIBRE, historico
 from cotejo.ronda import Resumen, ronda
 from cotejo.sello import (
     CadenaRota, SinPrueba, Verificacion, comprobar, leer_prueba, prueba, sellar, verificar,
@@ -115,6 +116,25 @@ def _argumentos() -> argparse.ArgumentParser:
                        help="lista de medios (por omisión: %(default)s)")
     orden.add_argument("--limite", type=_natural, metavar="N",
                        help="máximo de notas nuevas por fuente")
+
+    orden = comandos.add_parser(
+        "historico", parents=[comun],
+        help="capturar lo antiguo de cada medio, a partir de sus sitemaps",
+        description="Va de lo más nuevo a lo más viejo, una nota de cada medio por"
+        " turno, y sigue donde iba. Lo capturado no se revisita ni se agrupa.",
+    )
+    orden.add_argument("--fuentes", default="fuentes.toml", metavar="RUTA",
+                       help="lista de medios (por omisión: %(default)s)")
+    orden.add_argument("--medio", metavar="NOMBRE", help="solo ese medio")
+    orden.add_argument("--estado", default="historico.json", metavar="RUTA",
+                       help="por dónde va (por omisión: %(default)s)")
+    orden.add_argument("--limite", type=_natural, metavar="N",
+                       help="máximo de notas en esta pasada")
+    orden.add_argument("--segundos", type=_natural, metavar="S",
+                       help="máximo de tiempo en esta pasada")
+    orden.add_argument("--min-libre", type=_natural, metavar="GB",
+                       default=MINIMO_LIBRE // 1024**3,
+                       help="disco que no se toca (por omisión: %(default)s GB)")
 
     for nombre, ayuda in (
         ("buscar", "notas que contienen un texto"),
@@ -477,7 +497,7 @@ def main(argv: list[str] | None = None) -> None:
         print(_comprobada(datos))
         return
 
-    if args.comando == "ronda":
+    if args.comando in ("ronda", "historico"):
         # Antes de abrir la base: una ruta mal escrita no debe crearla.
         try:
             fuentes = leer_fuentes(args.fuentes)
@@ -544,6 +564,21 @@ def main(argv: list[str] | None = None) -> None:
                 fuentes, almacen, descargadores, embeber,
                 limite=args.limite, umbral=args.umbral,
             )))
+            return
+        if args.comando == "historico":
+            if args.medio:
+                fuentes = [f for f in fuentes if f.nombre == args.medio]
+            if not any(f.archivo for f in fuentes):
+                _fallar("Ningún medio de esos tiene `archivo` en la lista.")
+            hecho = historico(
+                fuentes, almacen, {"obscura": obscura, "navegador": navegador},
+                args.estado, limite=args.limite, segundos=args.segundos,
+                min_libre=args.min_libre * 1024**3,
+            )
+            print(f"Del archivo: {hecho.nuevas} notas ({hecho.copias} copias),"
+                  f" {hecho.descartadas} sin texto, {hecho.errores} errores.")
+            if hecho.sin_disco:
+                _fallar("Queda poco disco: no se captura más.")
             return
         if args.comando == "agrupar":
             faltan = completar_vectores(almacen, embeber)

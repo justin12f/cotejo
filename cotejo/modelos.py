@@ -11,6 +11,9 @@ class Fuente:
     nombre: str
     rss: str
     descargador: str = "obscura"
+    archivo: str | None = None  # sitemap con lo antiguo; ver `cotejo.historico`
+    archivo_incluye: str | None = None  # expresión: qué mapas del índice seguir
+    archivo_servidor: str | None = None  # el público, si el sitemap da otro
 
 
 @dataclass

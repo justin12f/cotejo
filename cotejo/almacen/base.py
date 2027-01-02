@@ -136,11 +136,16 @@ class Recibo:
 
 
 class Almacen(Protocol):
-    def guardar(self, nota: Nota) -> int:
+    def guardar(self, nota: Nota, del_archivo: bool = False) -> int:
         """Guarda la nota; si su hash es el de la última versión, devuelve ese id.
 
-        Lanza `Excluida` si su dirección está excluida.
+        Lanza `Excluida` si su dirección está excluida. Con `del_archivo` queda
+        marcada como capturada del archivo del medio: no se revisita, no entra
+        en parecidos ni historias y en `pagina` va detrás de las demás.
         """
+
+    def del_archivo(self, ids: list[int]) -> set[int]:
+        """Cuáles de esas notas se capturaron del archivo del medio."""
 
     def excluir(self, url: str, cuando: datetime) -> list[int]:
         """Impide volver a guardar una dirección; no borra lo que ya haya.

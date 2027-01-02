@@ -40,8 +40,10 @@ CREATE TABLE IF NOT EXISTS notas (
     texto_plegado TEXT NOT NULL,
     extracto_plegado TEXT NOT NULL,
     vector vector,
-    modelo TEXT
+    modelo TEXT,
+    del_archivo BOOLEAN NOT NULL DEFAULT FALSE
 );
+ALTER TABLE notas ADD COLUMN IF NOT EXISTS del_archivo BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS notas_url ON notas (url);
 CREATE INDEX IF NOT EXISTS notas_hash ON notas (hash);
 CREATE INDEX IF NOT EXISTS notas_visto_en ON notas (visto_en);
@@ -236,6 +238,11 @@ class AlmacenPostgres:
             })
             if not self._hay_extractos():
                 raise BaseAntigua("notas.extracto_plegado")
+            if not self._db.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE NOT attisdropped"
+                " AND attrelid = to_regclass('notas') AND attname = 'del_archivo')"
+            ).fetchone()[0]:
+                raise BaseAntigua("notas.del_archivo")
         except BaseException:
             self._db.close()
             raise
@@ -246,7 +253,7 @@ class AlmacenPostgres:
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (clave,)
         )
 
-    def guardar(self, nota: Nota) -> int:
+    def guardar(self, nota: Nota, del_archivo: bool = False) -> int:
         visto = _utc(nota.visto_en)
         declarada = nota.fecha_declarada and nota.fecha_declarada.isoformat()
         with self._db.transaction():
@@ -265,13 +272,15 @@ class AlmacenPostgres:
             (id,) = self._db.execute(
                 "INSERT INTO notas (url, fuente, titulo, texto, autor,"
                 " fecha_declarada, visto_en, hash, titulo_plegado, texto_plegado,"
-                " extracto_plegado)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                " extracto_plegado, del_archivo)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                 (nota.url, nota.fuente, nota.titulo, nota.texto, nota.autor,
                  declarada, visto, nota.hash,
                  nota.titulo.casefold(), nota.texto.casefold(),
-                 extracto_plegado(nota.texto)),
+                 extracto_plegado(nota.texto), del_archivo),
             ).fetchone()
+            if del_archivo:  # sin visita anotada no se revisita
+                return id
             self._db.execute(
                 "INSERT INTO visitas (url, primera, ultima) VALUES (%s, %s, %s)"
                 " ON CONFLICT (url) DO UPDATE"
@@ -307,6 +316,12 @@ class AlmacenPostgres:
             'SELECT clave, cuando FROM exclusiones ORDER BY cuando, clave COLLATE "C"'
         )
         return [(hash, _utc(cuando)) for hash, cuando in filas]
+
+    def del_archivo(self, ids: list[int]) -> set[int]:
+        filas = self._db.execute(
+            "SELECT id FROM notas WHERE del_archivo AND id = ANY(%s)", (list(ids),)
+        )
+        return {id for (id,) in filas}
 
     def versiones(self, url: str) -> list[Nota]:
         filas = self._db.execute(
@@ -348,6 +363,7 @@ class AlmacenPostgres:
         filas = self._db.execute(
             "SELECT id, vector::real[] FROM notas"
             " WHERE vector IS NOT NULL AND modelo = %s AND visto_en >= %s"
+            " AND NOT del_archivo"
             " ORDER BY visto_en, id",
             (self._modelo, desde),
         )
@@ -355,8 +371,8 @@ class AlmacenPostgres:
 
     def sin_vector(self) -> list[int]:
         filas = self._db.execute(
-            "SELECT id FROM notas WHERE vector IS NULL"
-            " OR modelo IS DISTINCT FROM %s ORDER BY id DESC",
+            "SELECT id FROM notas WHERE (vector IS NULL"
+            " OR modelo IS DISTINCT FROM %s) AND NOT del_archivo ORDER BY id DESC",
             (self._modelo,),
         )
         return [id for (id,) in filas]
@@ -429,7 +445,8 @@ class AlmacenPostgres:
                 " n.vector IS NOT NULL AND n.modelo IS NOT DISTINCT FROM %s,"
                 " t.historia"
                 " FROM notas n LEFT JOIN enlaces e ON e.id = n.id"
-                " LEFT JOIN temas t ON t.id = n.id ORDER BY n.visto_en, n.id",
+                " LEFT JOIN temas t ON t.id = n.id WHERE NOT n.del_archivo"
+                " ORDER BY n.visto_en, n.id",
                 (self._modelo,),
             )
             yield [
@@ -579,14 +596,16 @@ class AlmacenPostgres:
         donde = "WHERE " + " AND ".join(filtros) if filtros else ""
         orden = "ASC" if antiguas else "DESC"
         filas = self._db.execute(
-            f"WITH coincidentes AS (SELECT id, {VISTO} AS visto, {en_titulo} AS en_titulo"
+            f"WITH coincidentes AS (SELECT id, del_archivo, {VISTO} AS visto,"
+            f" {en_titulo} AS en_titulo"
             f" FROM notas n {donde}),"
             " tramo AS (SELECT * FROM coincidentes"
-            f" ORDER BY visto IS NULL, visto {orden}, id {orden} LIMIT %s OFFSET %s)"
+            f" ORDER BY del_archivo, visto IS NULL, visto {orden}, id {orden}"
+            " LIMIT %s OFFSET %s)"
             f" SELECT {FILA}, n.texto, t.en_titulo,"
             " (SELECT count(*) FROM coincidentes)"
             f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
-            f" ORDER BY t.visto IS NULL, t.visto {orden}, n.id {orden}",
+            f" ORDER BY t.del_archivo, t.visto IS NULL, t.visto {orden}, n.id {orden}",
             (*valores, limite, desde),
         ).fetchall()
         total = filas[0][-1] if filas else 0
