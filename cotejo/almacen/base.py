@@ -30,6 +30,8 @@ class Excluida(Exception):
 TABLAS = ("notas", "enlaces", "temas", "lotes", "hojas")
 # Una consulta de la web no puede durar más.
 SEGUNDOS_LECTURA = 10
+# Con texto, Postgres deja de contar aquí: las páginas que se pueden abrir y una más.
+TOPE_CONTADAS = 20_001
 
 
 def revisar_tablas(hay: set[str]) -> None:

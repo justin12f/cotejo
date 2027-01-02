@@ -27,7 +27,7 @@
   <p class="datos">Busca el texto tal cual: distingue acentos, pero no mayúsculas. No mira el texto completo, solo el título y el principio que se enseña.</p>
 {% endcall %}
 {% if notas %}
-<h2 class="datos">{{ p.cuantos(total, "nota", "notas") }}{% if q %} con «{{ q }}»{% endif %}{% if medio %} de {{ medio }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}</h2>
+<h2 class="datos">{% if q and total == 20001 %}Más de 20,000 notas{% else %}{{ p.cuantos(total, "nota", "notas") }}{% endif %}{% if q %} con «{{ q }}»{% endif %}{% if medio %} de {{ medio }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}</h2>
 <ol class="lista">
 {% for n in notas %}
   <li>

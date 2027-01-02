@@ -9,7 +9,7 @@ import psycopg
 
 from cotejo.almacen.base import (
     SEGUNDOS_LECTURA, TABLAS, BaseAntigua, Excluida, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
-    Recibo, Resultado, SinVectores, guardable, revisar_tablas,
+    Recibo, Resultado, SinVectores, TOPE_CONTADAS, guardable, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
 from cotejo.exclusion import clave
@@ -43,7 +43,6 @@ CREATE TABLE IF NOT EXISTS notas (
     modelo TEXT,
     del_archivo BOOLEAN NOT NULL DEFAULT FALSE
 );
-ALTER TABLE notas ADD COLUMN IF NOT EXISTS del_archivo BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS notas_url ON notas (url);
 CREATE INDEX IF NOT EXISTS notas_hash ON notas (hash);
 CREATE INDEX IF NOT EXISTS notas_visto_en ON notas (visto_en);
@@ -143,6 +142,62 @@ COLUMNAS = (
     "url, fuente, titulo, texto, autor, fecha_declarada,"
     f" {_instante('visto_en')}, hash"
 )
+# Lo que hace falta para que la web aguante con millones de notas. Se crea solo si
+# falta: volver a pedirlo bloquearía `notas` cada vez que se abre para escribir.
+_V = _instante("visto_en")
+AMPLIACION = f"""
+ALTER TABLE notas ADD COLUMN IF NOT EXISTS del_archivo BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX IF NOT EXISTS notas_titulo_trgm ON notas USING gin (titulo_plegado gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS notas_extracto_trgm ON notas USING gin (extracto_plegado gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS notas_recientes ON notas
+    (del_archivo, (({_V}) IS NULL), ({_V}) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS notas_antiguas ON notas
+    (del_archivo, (({_V}) IS NULL), ({_V}), id);
+CREATE INDEX IF NOT EXISTS notas_medio_recientes ON notas
+    (fuente, del_archivo, (({_V}) IS NULL), ({_V}) DESC, id DESC);
+
+-- Contar por medio recorriendo `notas` no cabe en el plazo de la web: lo llevan
+-- los disparadores, también si alguien cambia la base a mano.
+CREATE TABLE IF NOT EXISTS resumen_medios (
+    fuente TEXT PRIMARY KEY,
+    notas BIGINT NOT NULL,
+    versiones BIGINT NOT NULL,
+    primera TIMESTAMPTZ,
+    ultima TIMESTAMPTZ
+);
+CREATE OR REPLACE FUNCTION resumir_nota() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO resumen_medios AS r (fuente, notas, versiones, primera, ultima)
+    VALUES (NEW.fuente,
+            CASE WHEN EXISTS (SELECT 1 FROM notas WHERE url = NEW.url
+                              AND fuente = NEW.fuente AND id < NEW.id) THEN 0 ELSE 1 END,
+            1, {_instante('NEW.visto_en')}, {_instante('NEW.visto_en')})
+    ON CONFLICT (fuente) DO UPDATE SET
+        notas = r.notas + excluded.notas, versiones = r.versiones + 1,
+        primera = least(r.primera, excluded.primera),
+        ultima = greatest(r.ultima, excluded.ultima);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE FUNCTION rehacer_resumen() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM resumen_medios;
+    INSERT INTO resumen_medios
+        SELECT fuente, count(DISTINCT url), count(*), min({_V}), max({_V})
+        FROM notas GROUP BY fuente;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER notas_resumir AFTER INSERT ON notas
+    FOR EACH ROW EXECUTE FUNCTION resumir_nota();
+-- Borrar o corregir notas es raro (excluir): se recuenta todo.
+CREATE OR REPLACE TRIGGER notas_rehacer
+    AFTER DELETE OR TRUNCATE OR UPDATE OF url, fuente, visto_en ON notas
+    FOR EACH STATEMENT EXECUTE FUNCTION rehacer_resumen();
+DELETE FROM resumen_medios;
+INSERT INTO resumen_medios
+    SELECT fuente, count(DISTINCT url), count(*), min({_V}), max({_V})
+    FROM notas GROUP BY fuente;
+"""
 # De una `notas n` y su enlace `e`, los datos de una Fila.
 FILA = (
     f"n.id, n.url, n.fuente, n.titulo, {VISTO}, e.original_id, e.tipo,"
@@ -205,11 +260,18 @@ class AlmacenPostgres:
             self._db.execute(ESQUEMA)
             if not self._hay_extractos():
                 self._agregar_extractos()
+            if not self._ampliada():
+                self._db.execute(AMPLIACION)
 
     def _hay_extractos(self) -> bool:
         return self._db.execute(
             "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE NOT attisdropped"
             " AND attrelid = to_regclass('notas') AND attname = 'extracto_plegado')"
+        ).fetchone()[0]
+
+    def _ampliada(self) -> bool:
+        return self._db.execute(
+            "SELECT to_regclass('resumen_medios') IS NOT NULL"
         ).fetchone()[0]
 
     def _agregar_extractos(self) -> None:
@@ -238,11 +300,8 @@ class AlmacenPostgres:
             })
             if not self._hay_extractos():
                 raise BaseAntigua("notas.extracto_plegado")
-            if not self._db.execute(
-                "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE NOT attisdropped"
-                " AND attrelid = to_regclass('notas') AND attname = 'del_archivo')"
-            ).fetchone()[0]:
-                raise BaseAntigua("notas.del_archivo")
+            if not self._ampliada():
+                raise BaseAntigua("resumen_medios")
         except BaseException:
             self._db.close()
             raise
@@ -583,30 +642,39 @@ class AlmacenPostgres:
         limite: int = 20, desde: int = 0,
     ) -> tuple[list[Resultado], int]:
         buscado = texto.casefold()
-        en_titulo, en_extracto = "strpos(titulo_plegado, %s) > 0", "strpos(extracto_plegado, %s) > 0"
+        # LIKE y no `strpos`: es lo que aprovecha los índices de trigramas.
+        patron = "%{}%".format(
+            buscado.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        en_titulo, cuales = "FALSE", []
         filtros, valores = [], []
         if buscado:
-            filtros.append(f"({en_titulo} OR {en_extracto})")
-            valores += [buscado] * 3
-        else:
-            en_titulo = "FALSE"
+            en_titulo, cuales = "titulo_plegado LIKE %s", [patron]
+            filtros.append("(titulo_plegado LIKE %s OR extracto_plegado LIKE %s)")
+            valores += [patron, patron]
         if fuente is not None:
             filtros.append("fuente = %s")
             valores.append(fuente)
         donde = "WHERE " + " AND ".join(filtros) if filtros else ""
         orden = "ASC" if antiguas else "DESC"
+        if buscado:
+            # Contar todo lo que coincide puede no caber en el plazo de la web.
+            cuantas = (f"SELECT count(*) FROM (SELECT 1 FROM notas n {donde}"
+                       f" LIMIT {TOPE_CONTADAS}) c")
+            valores_cuantas = valores
+        else:
+            cuantas = ("SELECT coalesce(sum(versiones), 0)::bigint FROM resumen_medios"
+                       + ("" if fuente is None else " WHERE fuente = %s"))
+            valores_cuantas = valores
         filas = self._db.execute(
-            f"WITH coincidentes AS (SELECT id, del_archivo, {VISTO} AS visto,"
-            f" {en_titulo} AS en_titulo"
-            f" FROM notas n {donde}),"
-            " tramo AS (SELECT * FROM coincidentes"
-            f" ORDER BY del_archivo, visto IS NULL, visto {orden}, id {orden}"
+            f"WITH tramo AS (SELECT id, del_archivo, {VISTO} AS visto,"
+            f" {en_titulo} AS en_titulo FROM notas n {donde}"
+            f" ORDER BY del_archivo, ({VISTO}) IS NULL, {VISTO} {orden}, id {orden}"
             " LIMIT %s OFFSET %s)"
-            f" SELECT {FILA}, n.texto, t.en_titulo,"
-            " (SELECT count(*) FROM coincidentes)"
+            f" SELECT {FILA}, n.texto, t.en_titulo, ({cuantas})"
             f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
             f" ORDER BY t.del_archivo, t.visto IS NULL, t.visto {orden}, n.id {orden}",
-            (*valores, limite, desde),
+            (*cuales, *valores, limite, desde, *valores_cuantas),
         ).fetchall()
         total = filas[0][-1] if filas else 0
         return [
@@ -642,8 +710,8 @@ class AlmacenPostgres:
 
     def medios(self) -> list[Medio]:
         filas = self._db.execute(
-            "SELECT fuente, count(DISTINCT url), count(*),"
-            f" min({VISTO}), max({VISTO}) FROM notas n GROUP BY fuente"
+            f"SELECT fuente, notas, versiones, {_instante('primera')},"
+            f" {_instante('ultima')} FROM resumen_medios WHERE versiones > 0"
         )
         return [
             Medio(nombre, notas, versiones, _fecha(primera), _fecha(ultima))

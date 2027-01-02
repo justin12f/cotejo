@@ -31,6 +31,7 @@ def _esquema_temporal():
     with psycopg.connect(dsn, autocommit=True) as db:
         # En public, para que borrar el esquema no se lleve la extensión.
         db.execute("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public")
+        db.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public")
         db.execute(f"CREATE SCHEMA {esquema}")
     union = "&" if "?" in dsn else "?"
     try:
