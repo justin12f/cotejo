@@ -1,0 +1,17 @@
+# Encima de compose.yaml, solo para prueba-local.sh: las rondas pierden la salida
+# a internet y capturan un medio inventado.
+services:
+  medio:
+    image: ${COTEJO_IMAGEN:?}
+    init: true
+    command: [python, /medio.py]
+    volumes: ["./despliegue/prueba/medio.py:/medio.py:ro"]
+    networks: [datos]
+  rondas:
+    depends_on:
+      medio:
+        condition: service_started
+    environment:
+      OBSCURA_ALLOW_PRIVATE_NETWORK: "1"
+    volumes: ["./despliegue/prueba/fuentes.toml:/app/fuentes.toml:ro"]
+    networks: !override [datos]

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "piezas.html" as p %}
+{% set seccion = "medios" %}
+{% block titulo %}Medios{% endblock %}
+{% block contenido %}
+<h1>Medios</h1>
+{% if medios %}
+<p>Lo que hay guardado de cada uno. Un medio con pocas notas puede publicar poco, bloquear la captura o llevar poco tiempo aquí.</p>
+<div class="tabla" role="region" aria-label="Medios del archivo" tabindex="0">
+<table>
+  <thead><tr><th scope="col">Medio</th><th scope="col" class="num">Notas</th><th scope="col" class="num">Cambios vistos</th><th scope="col">Primera nota vista</th><th scope="col">Última nota vista</th></tr></thead>
+  <tbody>
+  {% for m in medios %}
+    <tr><th scope="row"><a href="{{ con("/buscar", medio=m.nombre) }}">{{ m.nombre or "(sin nombre)" }}</a></th><td class="num">{{ m.notas|numero }}</td><td class="num">{{ (m.versiones - m.notas)|numero }}</td><td>{{ p.hora(m.primera_vez) }}</td><td>{{ p.hora(m.ultima_vez) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="vacio">El archivo todavía está vacío.</p>
+{% endif %}
+{% endblock %}

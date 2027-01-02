@@ -1,0 +1,22 @@
+name: Error en el archivo
+description: Texto mal extraído, dato equivocado o agrupación errónea
+title: "corrección: "
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Este issue es público. Si la petición trata de datos personales, usa la
+        plantilla «Retirada de datos personales». Cotejo no corrige lo que dice un
+        medio, solo lo que Cotejo registró mal.
+  - type: input
+    id: nota
+    attributes:
+      label: Id o URL de la nota
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Qué está mal y cómo debería ser
+    validations:
+      required: true

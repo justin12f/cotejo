@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "piezas.html" as p %}
+{% set seccion = "historias" %}
+{% block titulo %}{{ p.titulo(titulo) }}{% endblock %}
+{% block contenido %}
+<p class="migas">Historia #{{ id }}</p>
+<h1>{{ p.titulo(titulo) }}</h1>
+<p class="datos">Es el título de la primera nota que vimos, de {{ primer_medio }}.</p>
+
+<section class="resumen" aria-labelledby="independientes">
+  <h2 id="independientes">{{ p.cuantos(medios_independientes|length, "medio independiente", "medios independientes") }}</h2>
+  {{ p.medios(medios_independientes) }}
+  <p class="datos">Las copias y los textos casi iguales cuentan como el medio del que salieron.</p>
+</section>
+
+<p class="aviso">Un programa agrupó estas notas el {{ p.hora(agrupada_en) }} y puede mezclar temas distintos. Lee las notas antes de afirmar algo.</p>
+
+<section aria-labelledby="cronologia">
+  <h2 id="cronologia">Cronología</h2>
+  <p class="datos">{{ p.cuantos(total_notas, "nota", "notas") }}, en el orden en que las vimos. Puede no ser el orden en que se publicaron.</p>
+  <ol class="cronologia" start="{{ (pagina - 1) * 50 + 1 }}">
+  {% for n in notas %}
+    <li{% if n.relacion or n.version > 1 %} class="seguidora"{% endif %}>
+      <p class="cuando">{{ p.hora(n.visto_en) }}</p>
+      <div>
+        <p class="medio">{{ n.medio }}</p>
+        <h3><a href="/nota/{{ n.id }}">{{ p.titulo(n.titulo) }}</a></h3>
+        {{ p.relacion(n) }}
+      </div>
+    </li>
+  {% endfor %}
+  </ol>
+  {{ p.paginas(siguiente, con("/historia/" ~ id), pagina > 1, "Notas siguientes") }}
+</section>
+{% endblock %}

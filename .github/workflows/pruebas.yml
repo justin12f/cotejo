@@ -1,0 +1,74 @@
+# Solo prueba: no publica imágenes ni despliega. Las acciones van por commit,
+# que a diferencia de una etiqueta no puede cambiar.
+name: pruebas
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+        env:
+          POSTGRES_PASSWORD: desechable  # solo existe mientras dura el trabajo
+          POSTGRES_DB: pruebas
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d pruebas"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Instalar Obscura 0.3.0
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/obscura.tar.gz" \
+            https://github.com/h4ckf0r0day/obscura/releases/download/v0.3.0/obscura-x86_64-linux.tar.gz
+          echo "ec768f4ebe0148c32985e62114397a86974691e9f0364d14b24057aab4df1bdd  $RUNNER_TEMP/obscura.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/obscura"
+          tar -xzf "$RUNNER_TEMP/obscura.tar.gz" -C "$RUNNER_TEMP/obscura"
+          echo "$RUNNER_TEMP/obscura" >> "$GITHUB_PATH"
+      # Sin restricciones.txt: así se nota si una versión nueva rompe algo.
+      - run: pip install '.[dev,web,postgres]'
+      - name: Pruebas, con SQLite, Postgres y Obscura
+        env:
+          COTEJO_TEST_PG: postgresql://postgres:desechable@127.0.0.1/pruebas
+        run: pytest -ra
+
+  infraestructura:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck despliegue/*.sh
+      - name: Unidades de systemd
+        run: |
+          mkdir "$RUNNER_TEMP/unidades"
+          for unidad in despliegue/systemd/*; do
+            sed "s|%h/cotejo/|$PWD/|; s|=%h/cotejo\$|=$PWD|" "$unidad" > "$RUNNER_TEMP/unidades/$(basename "$unidad")"
+          done
+          systemd-analyze verify "$RUNNER_TEMP"/unidades/*
+      - name: Imagen, ronda de prueba, copia y restauración
+        run: despliegue/prueba-local.sh

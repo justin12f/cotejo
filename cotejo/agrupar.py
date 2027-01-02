@@ -230,11 +230,17 @@ def agrupar(
         return _asignar(almacen, notas, umbral, timedelta(days=dias))
 
 
+def medios_independientes(notas: list[Miembro]) -> list[str]:
+    """Medios independientes de una historia, en el orden en que se vieron.
+
+    Una familia cuenta por el medio de su raíz: copiar no suma medios.
+    """
+    raices = set(_raices(notas).values())
+    return list(dict.fromkeys(n.fuente for n in notas if n.id in raices))
+
+
 def _tema(id: int, notas: list[Miembro]) -> Tema:
-    porid = {n.id: n for n in notas}
-    # Una familia cuenta por el medio de su raíz: copiar no suma medios.
-    medios = {porid[raiz].fuente for raiz in _raices(notas).values()}
-    return Tema(id, notas, len(medios))
+    return Tema(id, notas, len(medios_independientes(notas)))
 
 
 def temas(almacen: Almacen, min_medios: int = 2) -> list[Tema]:
@@ -248,5 +254,12 @@ def temas(almacen: Almacen, min_medios: int = 2) -> list[Tema]:
 
 def tema(almacen: Almacen, id: int) -> Tema | None:
     """Una historia con su cronología; None si no existe."""
-    notas = almacen.miembros(id)
-    return _tema(id, notas) if notas else None
+    return next(iter(temas_de(almacen, [id])), None)
+
+
+def temas_de(almacen: Almacen, ids: list[int]) -> list[Tema]:
+    """Esas historias, en ese orden; las que no existen se omiten."""
+    grupos: dict[int, list[Miembro]] = {id: [] for id in ids}
+    for miembro in almacen.miembros_de(ids):
+        grupos[miembro.historia].append(miembro)
+    return [_tema(id, notas) for id, notas in grupos.items() if notas]

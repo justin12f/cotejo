@@ -1,0 +1,29 @@
+name: Añadir un medio
+description: Proponer una fuente para fuentes.toml
+title: "medio: "
+body:
+  - type: input
+    id: nombre
+    attributes:
+      label: Nombre del medio
+    validations:
+      required: true
+  - type: input
+    id: rss
+    attributes:
+      label: Dirección del RSS
+    validations:
+      required: true
+  - type: textarea
+    id: motivo
+    attributes:
+      label: Por qué añadirlo
+    validations:
+      required: true
+  - type: checkboxes
+    id: robots
+    attributes:
+      label: Comprobaciones
+      options:
+        - label: Revisé que su robots.txt permite pedir el RSS y las notas
+          required: true
