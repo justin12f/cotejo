@@ -23,7 +23,7 @@ dev = ["pytest"]
 postgres = ["psycopg[binary]>=3.2"]
 
 [tool.setuptools]
-packages = ["cotejo", "cotejo.almacen"]
+packages = ["cotejo", "cotejo.almacen", "cotejo.exportar"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

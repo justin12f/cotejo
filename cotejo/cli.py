@@ -2,6 +2,7 @@
 
 Capturar y buscar: `ronda`, `buscar`, `historia`. Temas: `agrupar`, `temas`,
 `tema`. Prueba de existencia: `sellar`, `verificar`, `prueba`, `comprobar`.
+Sacar a archivos: `exportar`.
 """
 
 import argparse
@@ -18,6 +19,7 @@ from cotejo.almacen import abrir
 from cotejo.almacen.base import Almacen, Fila, SinVectores
 from cotejo.descargar import obscura
 from cotejo.embeddings import embeber
+from cotejo.exportar.comando import NoExportado, exportar, registrar
 from cotejo.fuentes import leer_fuentes
 from cotejo.ronda import Resumen, ronda
 from cotejo.sello import (
@@ -115,6 +117,7 @@ def _argumentos() -> argparse.ArgumentParser:
     orden = comandos.add_parser("comprobar",
                                 help="comprobar una prueba, sin la base")
     orden.add_argument("archivo", metavar="ARCHIVO", help="lo que dio `prueba`")
+    registrar(comandos, comun)
     return parser
 
 
@@ -297,12 +300,12 @@ def main(argv: list[str] | None = None) -> None:
 
     destino = args.db or os.environ.get("COTEJO_DB") or "cotejo.db"
     if (
-        args.comando == "verificar"
+        args.comando in ("verificar", "exportar")
         and not destino.startswith(("postgresql://", "postgres://"))
         and not Path(destino).exists()
     ):
         # Abrirla la crearía vacía.
-        _fallar(f"No se pudo verificar: no existe la base {destino}")
+        _fallar(f"No se pudo {args.comando}: no existe la base {destino}")
     try:
         almacen = abrir(destino)
     except ModuleNotFoundError as error:
@@ -357,6 +360,12 @@ def main(argv: list[str] | None = None) -> None:
                 or (args.hash and revision.lote_con(args.hash) is None)
             ):
                 raise SystemExit(1)
+            return
+        if args.comando == "exportar":
+            try:
+                print(exportar(almacen, args, destino))
+            except NoExportado as error:
+                _fallar(f"No se exportó: {_legible(str(error))}.")
             return
         if args.comando == "prueba":
             try:
