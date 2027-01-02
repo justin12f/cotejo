@@ -11,8 +11,12 @@ Tiene tres capas:
 3. **Prueba de existencia:** sella las notas en una cadena de hashes, para notar
    cambios y poder demostrar que una nota ya existía.
 
-Todo corre en tu máquina; no usa servicios de pago. No hay web, API ni análisis
-de afirmaciones.
+Además, cuenta qué medio vimos primero y qué notas editó o retiró cada uno
+([docs/analisis.md](docs/analisis.md)).
+
+Todo corre en tu máquina y no usa servicios de pago, salvo `cotejo extraer`: es
+opcional, está apagado sin una clave de DeepSeek y, si lo usas, le manda texto de
+las notas y cuesta dinero. No hay web ni API.
 
 Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio
@@ -315,8 +319,11 @@ escala; es Python puro y su costo crece con el archivo.
 
 ## Medios en la prueba
 
-De los 15 de `fuentes.toml`, 14 dieron notas en la primera ronda. Ninguna página
-descargada quedó sin texto.
+`fuentes.toml` tiene ahora 21 medios. Esta prueba es anterior y se hizo con 15:
+14 dieron notas en la primera ronda y ninguna página descargada quedó sin texto.
+Después se quitó La Jornada y se añadieron siete medios regionales; de cada uno
+se ha guardado una sola nota de prueba. El registro, con los medios que quedaron
+fuera y por qué, está en [docs/fuentes.md](docs/fuentes.md).
 
 | Medio | Notas (dos rondas) | Observaciones |
 |---|---|---|
@@ -328,7 +335,7 @@ descargada quedó sin texto.
 | Contralínea | 6 | Todo su RSS |
 | Pie de Página | 4 | Respondió 429 (demasiadas peticiones), también al RSS en la ronda 2 |
 | Quinto Elemento Lab | 3 | Su RSS traía páginas de prueba («Testing embed»); de cada una sale solo la entradilla, unos 500 caracteres |
-| La Jornada | 0 | Respondió 403 a las notas; se respeta |
+| La Jornada | 0 | Respondió 403 a las notas; se respeta. Ya no está en la lista |
 
 Ninguna URL quedó guardada dos veces. En esta muestra, «huachicol» salió en 7
 notas de **dos** medios (MCCI y Expansión Política), varias solo de pasada.

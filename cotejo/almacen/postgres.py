@@ -10,6 +10,9 @@ import psycopg
 from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, Recibo, SinVectores
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
+from cotejo.analisis.tipos import (
+    Afirmacion, Ausencia, Comparacion, Edicion, Extraccion,
+)
 
 # `vector` va sin dimensión fija: cada modelo tiene la suya. `fecha_declarada`
 # es texto: conserva la zona, y una fecha sin hora sigue sin hora. Las columnas `_plegado`
@@ -81,6 +84,37 @@ CREATE TABLE IF NOT EXISTS anclajes (
     lote INTEGER NOT NULL,
     recibo BYTEA NOT NULL,
     enviado_en TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ausencias (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    url TEXT NOT NULL,
+    estado INTEGER NOT NULL,
+    primera TIMESTAMPTZ NOT NULL,
+    ultima TIMESTAMPTZ NOT NULL,
+    veces INTEGER NOT NULL,
+    vuelta TIMESTAMPTZ
+);
+-- Una sola ausencia abierta por dirección.
+CREATE UNIQUE INDEX IF NOT EXISTS ausencias_abierta ON ausencias (url)
+    WHERE vuelta IS NULL;
+CREATE TABLE IF NOT EXISTS extracciones (
+    nota BIGINT PRIMARY KEY REFERENCES notas (id),
+    modelo TEXT NOT NULL,
+    cuando TIMESTAMPTZ NOT NULL,
+    afirmaciones TEXT NOT NULL,
+    fallos INTEGER NOT NULL,
+    tokens_entrada INTEGER NOT NULL,
+    tokens_cache INTEGER NOT NULL,
+    tokens_salida INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS comparaciones (
+    historia BIGINT PRIMARY KEY REFERENCES notas (id),
+    notas TEXT NOT NULL,
+    disputas TEXT NOT NULL,
+    modelo TEXT,
+    cuando TIMESTAMPTZ,
+    fallidas TEXT NOT NULL,
+    fallos INTEGER NOT NULL
 );
 """
 # Python no admite `infinity` ni años fuera de 1 a 9999: llegan como NULL. El
@@ -422,6 +456,118 @@ class AlmacenPostgres:
         self._db.execute(
             "INSERT INTO errores (cuando, fuente, mensaje) VALUES (%s, %s, %s)",
             (datetime.now(timezone.utc), fuente, mensaje),
+        )
+
+    def registrar_ausencia(self, url: str, estado: int, cuando: datetime) -> None:
+        self._db.execute(
+            "INSERT INTO ausencias (url, estado, primera, ultima, veces)"
+            " VALUES (%s, %s, %s, %s, 1)"
+            " ON CONFLICT (url) WHERE vuelta IS NULL DO UPDATE SET"
+            " estado = excluded.estado, ultima = excluded.ultima,"
+            " veces = ausencias.veces + 1",
+            (url, estado, _utc(cuando), _utc(cuando)),
+        )
+
+    def registrar_vuelta(self, url: str, cuando: datetime) -> None:
+        self._db.execute(
+            "UPDATE ausencias SET vuelta = %s WHERE url = %s AND vuelta IS NULL",
+            (_utc(cuando), url),
+        )
+
+    def ausencias(self, fuente: str | None = None) -> list[Ausencia]:
+        filtro = "" if fuente is None else "WHERE n.fuente = %s"
+        filas = self._db.execute(
+            "SELECT n.id, n.url, n.fuente, n.titulo, a.estado, a.primera, a.ultima,"
+            " a.veces, a.vuelta FROM ausencias a JOIN notas n"
+            " ON n.id = (SELECT max(id) FROM notas WHERE url = a.url)"
+            f" {filtro} ORDER BY a.primera, a.id",
+            () if fuente is None else (fuente,),
+        )
+        return [
+            Ausencia(*datos, _utc(primera), _utc(ultima), veces,
+                     vuelta and _utc(vuelta))
+            for *datos, primera, ultima, veces, vuelta in filas
+        ]
+
+    def ediciones(self, fuente: str | None = None) -> list[Edicion]:
+        filtro = "" if fuente is None else "AND fuente = %s"
+        filas = self._db.execute(
+            "WITH numeradas AS (SELECT id,"
+            "  lag(id) OVER por_url AS anterior_id, url, fuente, titulo,"
+            "  lag(titulo) OVER por_url AS titulo_anterior, visto_en,"
+            "  row_number() OVER por_url AS version"
+            "  FROM notas WINDOW por_url AS (PARTITION BY url ORDER BY id))"
+            f" SELECT * FROM numeradas WHERE version > 1 {filtro}"
+            " ORDER BY visto_en, id",
+            () if fuente is None else (fuente,),
+        )
+        return [
+            Edicion(*datos, _utc(visto), version) for *datos, visto, version in filas
+        ]
+
+    def notas_por_medio(self) -> dict[str, int]:
+        filas = self._db.execute(
+            "SELECT fuente, count(DISTINCT url) FROM notas GROUP BY fuente"
+        )
+        return dict(filas.fetchall())
+
+    def extracciones(self, notas: list[int]) -> dict[int, Extraccion]:
+        filas = self._db.execute(
+            "SELECT nota, modelo, cuando, afirmaciones, fallos, tokens_entrada,"
+            " tokens_cache, tokens_salida FROM extracciones"
+            " WHERE nota = ANY(%s)",
+            (notas,),
+        )
+        return {
+            nota: Extraccion(
+                nota, modelo, _utc(cuando),
+                [Afirmacion(*par) for par in json.loads(afirmaciones)], *resto,
+            )
+            for nota, modelo, cuando, afirmaciones, *resto in filas
+        }
+
+    def guardar_extraccion(self, extraccion: Extraccion) -> None:
+        e = extraccion
+        self._db.execute(
+            "INSERT INTO extracciones (nota, modelo, cuando, afirmaciones, fallos,"
+            " tokens_entrada, tokens_cache, tokens_salida)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (nota) DO UPDATE SET modelo = excluded.modelo,"
+            " cuando = excluded.cuando, afirmaciones = excluded.afirmaciones,"
+            " fallos = excluded.fallos, tokens_entrada = excluded.tokens_entrada,"
+            " tokens_cache = excluded.tokens_cache,"
+            " tokens_salida = excluded.tokens_salida"
+            " WHERE extracciones.fallos > 0",
+            (e.nota, e.modelo, _utc(e.cuando),
+             json.dumps([[a.tipo, a.cita] for a in e.afirmaciones]), e.fallos,
+             e.tokens_entrada, e.tokens_cache, e.tokens_salida),
+        )
+
+    def comparacion(self, historia: int) -> Comparacion | None:
+        fila = self._db.execute(
+            "SELECT notas, disputas, modelo, cuando, fallidas, fallos"
+            " FROM comparaciones WHERE historia = %s",
+            (historia,),
+        ).fetchone()
+        if fila is None:
+            return None
+        notas, disputas, modelo, cuando, fallidas, fallos = fila
+        return Comparacion(
+            historia, json.loads(notas), json.loads(disputas), modelo,
+            cuando and _utc(cuando), json.loads(fallidas), fallos,
+        )
+
+    def guardar_comparacion(self, comparacion: Comparacion) -> None:
+        c = comparacion
+        self._db.execute(
+            "INSERT INTO comparaciones (historia, notas, disputas, modelo, cuando,"
+            " fallidas, fallos) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (historia) DO UPDATE SET notas = excluded.notas,"
+            " disputas = excluded.disputas, modelo = excluded.modelo,"
+            " cuando = excluded.cuando, fallidas = excluded.fallidas,"
+            " fallos = excluded.fallos",
+            (c.historia, json.dumps(c.notas), json.dumps(c.disputas), c.modelo,
+             c.cuando and _utc(c.cuando), json.dumps(c.fallidas), c.fallos),
         )
 
     def cerrar(self) -> None:
