@@ -53,6 +53,8 @@ sigue. Un 429, o tres 403 seguidos, cierran ese sitio durante la ronda.
 | `agrupar.py` | Historias por coseno con el centroide |
 | `sello.py` | Lotes, verificación y pruebas |
 | `modelos.py` | `Fuente` y `Nota` |
+| `analisis/` | Qué medio vimos primero, ediciones y desapariciones; disputas con DeepSeek, opcional ([detalle](analisis.md)) |
+| `exportar/` | Metadatos, hashes y lotes a archivos, y un comprobador aparte ([detalle](exportar.md)) |
 | `almacen/` | Interfaz (`base.py`) y sus dos versiones: `sqlite.py`, `postgres.py` |
 
 ## Datos
@@ -64,6 +66,9 @@ sigue. Un 429, o tres 403 seguidos, cierran ese sitio durante la ronda.
 | `enlaces` | Qué nota es copia o parecida de otra | No |
 | `temas` | En qué historia está cada nota | No |
 | `errores` | Fallos de captura; el mensaje puede incluir URL | No |
+| `ausencias` | Cuándo una URL archivada respondió 404 o 410, y si volvió | No |
+| `extracciones` | Citas de cada nota que señaló DeepSeek, y los tokens usados | No |
+| `comparaciones` | Disputas de cada historia que señaló DeepSeek | No |
 | `lotes` | Hash anterior, raíz, número de notas y fecha de sellado | Es la cadena |
 | `hojas` | Id y hash de cada nota sellada y su lugar | Es la cadena |
 
@@ -83,4 +88,6 @@ el camino hasta la raíz y el lote.
 - **Obscura**: navegador sin ventana, como programa aparte. Necesario para capturar.
 - **Ollama** con `bge-m3`: opcional. Sin él no hay «parecidas» ni historias
   nuevas, salvo para las notas que siguen a su original.
+- **DeepSeek**: opcional y de pago. Solo lo usa `cotejo extraer`, y solo con
+  `DEEPSEEK_API_KEY`; recibe el título y el texto de las notas que compara.
 - **Postgres** con pgvector: opcional.

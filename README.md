@@ -11,8 +11,12 @@ Tiene tres capas:
 3. **Prueba de existencia:** sella las notas en una cadena de hashes, para notar
    cambios y poder demostrar que una nota ya existía.
 
-Todo corre en tu máquina; no usa servicios de pago. No hay web, API ni análisis
-de afirmaciones.
+Además, cuenta qué medio vimos primero y qué notas editó o retiró cada uno
+([docs/analisis.md](docs/analisis.md)).
+
+Todo corre en tu máquina y no usa servicios de pago, salvo `cotejo extraer`: es
+opcional, está apagado sin una clave de DeepSeek y, si lo usas, le manda texto de
+las notas y cuesta dinero. No hay web ni API.
 
 Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio

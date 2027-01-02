@@ -76,11 +76,16 @@ id = N`). Repite para cada versión y cada copia. **Pruébalo antes en una copia
 PRAGMA foreign_keys = ON;
 PRAGMA secure_delete = ON;
 BEGIN;
+DELETE FROM comparaciones WHERE historia = N OR EXISTS
+  (SELECT 1 FROM json_each(comparaciones.notas) WHERE value = N);
+DELETE FROM extracciones  WHERE nota = N;
 DELETE FROM temas   WHERE id = N OR historia = N;
 DELETE FROM enlaces WHERE id = N OR original_id = N;
 -- Solo si no quedan otras versiones de la URL:
 DELETE FROM visitas WHERE url = (SELECT url FROM notas WHERE id = N)
   AND NOT EXISTS (SELECT 1 FROM notas o WHERE o.url = visitas.url AND o.id <> N);
+DELETE FROM ausencias WHERE url = (SELECT url FROM notas WHERE id = N)
+  AND NOT EXISTS (SELECT 1 FROM notas o WHERE o.url = ausencias.url AND o.id <> N);
 DELETE FROM errores WHERE instr(mensaje, (SELECT url FROM notas WHERE id = N));
 DELETE FROM notas   WHERE id = N;
 COMMIT;

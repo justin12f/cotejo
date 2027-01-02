@@ -129,3 +129,13 @@ def red(monkeypatch):
     falsa = Red()
     monkeypatch.setattr(cortesia, "urlopen", falsa)
     return falsa
+
+
+@pytest.fixture(autouse=True)
+def sin_deepseek(monkeypatch):
+    """Ninguna prueba llama a la API de verdad, aunque la máquina tenga clave."""
+    from cotejo.analisis import deepseek
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("COTEJO_DEEPSEEK_MODELO", raising=False)
+    monkeypatch.setattr(deepseek, "URL", "http://127.0.0.1:9/apagado")
