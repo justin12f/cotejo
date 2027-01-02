@@ -1,0 +1,20 @@
+# Una ronda. La lanza cotejo-ronda.timer; systemd no arranca dos a la vez y
+# ronda.sh tiene además su candado, por si lanzas otra a mano.
+[Unit]
+Description=Cotejo: ronda de captura
+Documentation=file:%h/cotejo/docs/despliegue.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/cotejo
+# El entorno virtual y Obscura. Lo que pongas en cotejo.env manda.
+Environment=PATH=%h/cotejo/.venv/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/cotejo/cotejo.env
+ExecStart=%h/cotejo/despliegue/ronda.sh
+# Otra ronda en curso: no es un fallo.
+SuccessExitStatus=75
+# ronda.sh ya corta a las 3 horas; esto es por si no pudiera.
+TimeoutStartSec=4h
+Nice=10
+NoNewPrivileges=yes
+UMask=0077

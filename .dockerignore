@@ -1,0 +1,11 @@
+# Todo fuera salvo lo que usa el Dockerfile: ni bases, ni .env, ni copias.
+*
+!pyproject.toml
+!LICENSE
+!fuentes.toml
+!cotejo
+!despliegue/ronda.sh
+!despliegue/rondas.sh
+!despliegue/restricciones.txt
+**/__pycache__
+**/*.db

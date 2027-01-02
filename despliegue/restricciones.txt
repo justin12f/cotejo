@@ -1,0 +1,21 @@
+# Versiones exactas de la imagen Docker. pyproject.toml no fija ninguna.
+# Cómo regenerarlas: docs/despliegue.md. Faltan las del extra `web`, que se
+# añaden al unir esa rama; mientras, pip instala las más nuevas.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+courlan==1.5.0
+dateparser==1.5.1
+feedparser==6.0.14
+feedparser-sgmllib==2.2.0
+htmldate==1.11.0
+lxml==6.2.1
+psycopg==3.3.11
+psycopg-binary==3.3.11
+python-dateutil==4.0.0
+pytz==2026.6
+regex==2027.1.1
+trafilatura==2.4.0
+tzdata==2026.6
+tzlocal==5.4.5
+urllib3==2.8.1
+setuptools==84.2.1

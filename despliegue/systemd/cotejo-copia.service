@@ -1,0 +1,14 @@
+# Una copia de seguridad. Con compose, cambia `sqlite` por `compose`.
+[Unit]
+Description=Cotejo: copia de seguridad
+Documentation=file:%h/cotejo/docs/despliegue.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/cotejo
+EnvironmentFile=-%h/.config/cotejo/cotejo.env
+ExecStart=%h/cotejo/despliegue/copia.sh sqlite
+TimeoutStartSec=1h
+Nice=10
+NoNewPrivileges=yes
+UMask=0077
