@@ -78,6 +78,29 @@ def test_una_base_de_la_capa_1_pide_actualizarse(destino):
         abrir_lectura(destino)
 
 
+def test_una_base_sin_extractos_se_actualiza_al_escribir(destino):
+    """Una base de Postgres anterior no los tenía guardados."""
+    if not destino.startswith("postgresql"):
+        pytest.skip("solo Postgres")
+    almacen = abrir(destino)
+    texto = "Principio A LA VISTA " + "relleno " * 100 + "final"
+    ids = [guardar(almacen, f"n{i}", texto=texto) for i in range(3)]
+    almacen._db.execute("ALTER TABLE notas DROP COLUMN extracto_plegado")
+    almacen.cerrar()
+
+    with pytest.raises(BaseAntigua):
+        abrir_lectura(destino)
+    for _ in range(2):  # la segunda vez no hay nada que hacer
+        almacen = abrir(destino)
+        ids.append(guardar(almacen, f"m{len(ids)}", texto=texto))
+        almacen.cerrar()
+
+    lectura = abrir_lectura(destino)
+    assert {f.id for f in lectura.pagina("a la vista")[0]} == set(ids)
+    assert lectura.pagina("final") == ([], 0)
+    lectura.cerrar()
+
+
 def test_de_lectura_no_deja_escribir(destino):
     abrir(destino).cerrar()
     almacen = abrir_lectura(destino)
@@ -132,9 +155,9 @@ def test_pagina_cuenta_ordena_y_corta(almacen):
     assert almacen.pagina(desde=10) == ([], 0)
 
 
-def test_pagina_busca_como_buscar_y_filtra_por_medio(almacen):
+def test_pagina_busca_en_lo_visible_y_filtra_por_medio(almacen):
     a = guardar(almacen, "a", titulo="ÚNICA 100% nota", texto="nada")
-    b = guardar(almacen, "b", hora=1, texto="una única nota", fuente="Otro")
+    b = guardar(almacen, "b", hora=1, texto="una única nota y el resto escondido", fuente="Otro")
     guardar(almacen, "c", hora=2)
 
     filas, total = almacen.pagina("única")
@@ -144,6 +167,8 @@ def test_pagina_busca_como_buscar_y_filtra_por_medio(almacen):
     assert [f.id for f in almacen.pagina("única", fuente="Otro")[0]] == [b]
     assert [f.id for f in almacen.pagina(fuente="Otro")[0]] == [b]
     assert almacen.pagina("única", fuente="otro") == ([], 0)
+    assert almacen.pagina("escondido") == ([], 0)
+    assert [f.id for f in almacen.buscar("escondido")] == [b]  # en la terminal, todo
 
 
 def test_fila_con_versiones_y_enlace(almacen):

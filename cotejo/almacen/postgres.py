@@ -8,10 +8,12 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 
 from cotejo.almacen.base import (
-    SEGUNDOS_LECTURA, TABLAS, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
+    SEGUNDOS_LECTURA, TABLAS, BaseAntigua, Excluida, Fila, Hoja, Lote, Medio, Miembro, NotaTema,
     Recibo, Resultado, SinVectores, guardable, revisar_tablas,
 )
 from cotejo.embeddings import modelo_actual
+from cotejo.exclusion import clave
+from cotejo.extracto import extracto_plegado
 from cotejo.modelos import Nota, leer_fecha_declarada
 from cotejo.analisis.tipos import (
     Afirmacion, Ausencia, Comparacion, Edicion, Extraccion,
@@ -20,7 +22,8 @@ from cotejo.analisis.tipos import (
 # `vector` va sin dimensión fija: cada modelo tiene la suya. `fecha_declarada`
 # es texto: conserva la zona, y una fecha sin hora sigue sin hora. Las columnas `_plegado`
 # guardan `str.casefold`, para buscar igual que en SQLite sea cual sea la
-# configuración regional del servidor.
+# configuración regional del servidor. `extracto_plegado`
+# es lo único del texto en lo que busca la web.
 ESQUEMA = """
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS notas (
@@ -35,6 +38,7 @@ CREATE TABLE IF NOT EXISTS notas (
     hash TEXT NOT NULL,
     titulo_plegado TEXT NOT NULL,
     texto_plegado TEXT NOT NULL,
+    extracto_plegado TEXT NOT NULL,
     vector vector,
     modelo TEXT
 );
@@ -119,17 +123,27 @@ CREATE TABLE IF NOT EXISTS comparaciones (
     fallidas TEXT NOT NULL,
     fallos INTEGER NOT NULL
 );
+-- Sin la dirección en claro: ver `cotejo.exclusion`.
+CREATE TABLE IF NOT EXISTS exclusiones (
+    clave TEXT PRIMARY KEY,
+    cuando TIMESTAMPTZ NOT NULL
+);
 """
 # Python no admite `infinity` ni años fuera de 1 a 9999: llegan como NULL. El
 # margen de un día es por la zona horaria de la sesión.
+def _instante(columna: str) -> str:
+    return (f"CASE WHEN {columna} BETWEEN '0001-01-02 00:00:00+00'"
+            f" AND '9999-12-30 00:00:00+00' THEN {columna} END")
+
+
+VISTO = _instante("n.visto_en")
 COLUMNAS = (
     "url, fuente, titulo, texto, autor, fecha_declarada,"
-    " CASE WHEN visto_en BETWEEN '0001-01-02 00:00:00+00'"
-    " AND '9999-12-30 00:00:00+00' THEN visto_en END, hash"
+    f" {_instante('visto_en')}, hash"
 )
 # De una `notas n` y su enlace `e`, los datos de una Fila.
 FILA = (
-    "n.id, n.url, n.fuente, n.titulo, n.visto_en, e.original_id, e.tipo,"
+    f"n.id, n.url, n.fuente, n.titulo, {VISTO}, e.original_id, e.tipo,"
     " (SELECT count(*) FROM notas v WHERE v.url = n.url AND v.id <= n.id),"
     " (SELECT count(*) FROM notas v WHERE v.url = n.url),"
     " (SELECT min(v.id) FROM notas v WHERE v.url = n.url)"
@@ -141,6 +155,10 @@ SELLADA = "EXISTS (SELECT 1 FROM hojas WHERE hojas.id = notas.id)"
 def _utc(fecha: datetime) -> datetime:
     """En UTC; una fecha sin zona se toma como local, igual que en SQLite."""
     return fecha.astimezone(timezone.utc)
+
+
+def _fecha(instante: datetime | None) -> datetime | None:
+    return instante and _utc(instante)
 
 
 def _nota(fila: tuple) -> Nota:
@@ -183,6 +201,25 @@ class AlmacenPostgres:
             # Dos procesos creando el esquema a la vez chocarían.
             self._bloquear("cotejo:esquema")
             self._db.execute(ESQUEMA)
+            if not self._hay_extractos():
+                self._agregar_extractos()
+
+    def _hay_extractos(self) -> bool:
+        return self._db.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE NOT attisdropped"
+            " AND attrelid = to_regclass('notas') AND attname = 'extracto_plegado')"
+        ).fetchone()[0]
+
+    def _agregar_extractos(self) -> None:
+        """Para una base creada antes de que existiera la columna."""
+        self._db.execute("ALTER TABLE notas ADD COLUMN extracto_plegado TEXT")
+        ids = [id for (id,) in self._db.execute("SELECT id FROM notas")]
+        for id in ids:  # de uno en uno: los textos juntos pueden no caber en memoria
+            self._db.execute(
+                "UPDATE notas SET extracto_plegado = %s WHERE id = %s",
+                (extracto_plegado(self.texto_de(id)), id),
+            )
+        self._db.execute("ALTER TABLE notas ALTER COLUMN extracto_plegado SET NOT NULL")
 
     def _abrir_lectura(self, dsn: str) -> None:
         self._db = psycopg.connect(
@@ -197,6 +234,8 @@ class AlmacenPostgres:
                     (list(TABLAS),),
                 ) if esta
             })
+            if not self._hay_extractos():
+                raise BaseAntigua("notas.extracto_plegado")
         except BaseException:
             self._db.close()
             raise
@@ -213,6 +252,10 @@ class AlmacenPostgres:
         with self._db.transaction():
             # Por URL, antes de leer la última versión.
             self._bloquear(nota.url)
+            # Y por dirección excluida: o se ve aquí, o `excluir` ve esta nota.
+            self._bloquear(f"cotejo:excluir:{clave(nota.url)}")
+            if self.excluida(nota.url):
+                raise Excluida
             ultima = self._db.execute(
                 "SELECT id, hash FROM notas WHERE url = %s ORDER BY id DESC LIMIT 1",
                 (nota.url,),
@@ -221,11 +264,13 @@ class AlmacenPostgres:
                 return ultima[0]
             (id,) = self._db.execute(
                 "INSERT INTO notas (url, fuente, titulo, texto, autor,"
-                " fecha_declarada, visto_en, hash, titulo_plegado, texto_plegado)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                " fecha_declarada, visto_en, hash, titulo_plegado, texto_plegado,"
+                " extracto_plegado)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                 (nota.url, nota.fuente, nota.titulo, nota.texto, nota.autor,
                  declarada, visto, nota.hash,
-                 nota.titulo.casefold(), nota.texto.casefold()),
+                 nota.titulo.casefold(), nota.texto.casefold(),
+                 extracto_plegado(nota.texto)),
             ).fetchone()
             self._db.execute(
                 "INSERT INTO visitas (url, primera, ultima) VALUES (%s, %s, %s)"
@@ -234,6 +279,34 @@ class AlmacenPostgres:
                 (nota.url, visto, visto),
             )
         return id
+
+    def excluir(self, url: str, cuando: datetime) -> list[int]:
+        buscada = clave(url)
+        with self._db.transaction():
+            self._bloquear(f"cotejo:excluir:{buscada}")
+            self._db.execute(
+                "INSERT INTO exclusiones (clave, cuando) VALUES (%s, %s)"
+                " ON CONFLICT (clave) DO NOTHING",
+                (buscada, _utc(cuando)),
+            )
+            filas = self._db.execute("SELECT id, url FROM notas ORDER BY id")
+            return [id for id, otra in filas if clave(otra) == buscada]
+
+    def readmitir(self, url: str) -> bool:
+        return self._db.execute(
+            "DELETE FROM exclusiones WHERE clave = %s", (clave(url),)
+        ).rowcount > 0
+
+    def excluida(self, url: str) -> bool:
+        return self._db.execute(
+            "SELECT 1 FROM exclusiones WHERE clave = %s", (clave(url),)
+        ).fetchone() is not None
+
+    def exclusiones(self) -> list[tuple[str, datetime]]:
+        filas = self._db.execute(
+            'SELECT clave, cuando FROM exclusiones ORDER BY cuando, clave COLLATE "C"'
+        )
+        return [(hash, _utc(cuando)) for hash, cuando in filas]
 
     def versiones(self, url: str) -> list[Nota]:
         filas = self._db.execute(
@@ -493,10 +566,10 @@ class AlmacenPostgres:
         limite: int = 20, desde: int = 0,
     ) -> tuple[list[Resultado], int]:
         buscado = texto.casefold()
-        en_titulo, en_texto = "strpos(titulo_plegado, %s) > 0", "strpos(texto_plegado, %s) > 0"
+        en_titulo, en_extracto = "strpos(titulo_plegado, %s) > 0", "strpos(extracto_plegado, %s) > 0"
         filtros, valores = [], []
         if buscado:
-            filtros.append(f"({en_titulo} OR {en_texto})")
+            filtros.append(f"({en_titulo} OR {en_extracto})")
             valores += [buscado] * 3
         else:
             en_titulo = "FALSE"
@@ -506,19 +579,19 @@ class AlmacenPostgres:
         donde = "WHERE " + " AND ".join(filtros) if filtros else ""
         orden = "ASC" if antiguas else "DESC"
         filas = self._db.execute(
-            f"WITH coincidentes AS (SELECT id, visto_en, {en_titulo} AS en_titulo"
-            f" FROM notas {donde}),"
+            f"WITH coincidentes AS (SELECT id, {VISTO} AS visto, {en_titulo} AS en_titulo"
+            f" FROM notas n {donde}),"
             " tramo AS (SELECT * FROM coincidentes"
-            f" ORDER BY visto_en {orden}, id {orden} LIMIT %s OFFSET %s)"
+            f" ORDER BY visto IS NULL, visto {orden}, id {orden} LIMIT %s OFFSET %s)"
             f" SELECT {FILA}, n.texto, t.en_titulo,"
             " (SELECT count(*) FROM coincidentes)"
             f" FROM tramo t JOIN notas n ON n.id = t.id {CON_ENLACE}"
-            f" ORDER BY n.visto_en {orden}, n.id {orden}",
+            f" ORDER BY t.visto IS NULL, t.visto {orden}, n.id {orden}",
             (*valores, limite, desde),
         ).fetchall()
         total = filas[0][-1] if filas else 0
         return [
-            Resultado(id, url, medio, titulo, _utc(visto), *resto,
+            Resultado(id, url, medio, titulo, _fecha(visto), *resto,
                       bool(hallado))
             for id, url, medio, titulo, visto, *resto, hallado, _ in filas
         ], total
@@ -528,7 +601,7 @@ class AlmacenPostgres:
             f"SELECT {FILA} FROM notas n {CON_ENLACE} {resto}", valores
         )
         return [
-            Fila(id, url, fuente, titulo, _utc(visto), *otros)
+            Fila(id, url, fuente, titulo, _fecha(visto), *otros)
             for id, url, fuente, titulo, visto, *otros in filas
         ]
 
@@ -537,7 +610,7 @@ class AlmacenPostgres:
 
     def derivadas(self, id: int, limite: int) -> list[Fila]:
         return self._filas_de(
-            "WHERE e.original_id = %s ORDER BY n.visto_en, n.id LIMIT %s", (id, limite)
+            f"WHERE e.original_id = %s ORDER BY {VISTO}, n.id LIMIT %s", (id, limite)
         )
 
     def versiones_de(self, id: int) -> list[tuple[int, Nota | None]]:
@@ -550,12 +623,11 @@ class AlmacenPostgres:
 
     def medios(self) -> list[Medio]:
         filas = self._db.execute(
-            "SELECT fuente, count(DISTINCT url), count(*), min(visto_en), max(visto_en)"
-            " FROM notas GROUP BY fuente"
+            "SELECT fuente, count(DISTINCT url), count(*),"
+            f" min({VISTO}), max({VISTO}) FROM notas n GROUP BY fuente"
         )
         return [
-            Medio(nombre, notas, versiones, _utc(primera),
-                  _utc(ultima))
+            Medio(nombre, notas, versiones, _fecha(primera), _fecha(ultima))
             for nombre, notas, versiones, primera, ultima in filas
         ]
 
@@ -564,26 +636,26 @@ class AlmacenPostgres:
     ) -> list[tuple[int, datetime]]:
         corte, valores = "", [min_fuentes]
         if antes is not None:
-            corte = "AND (max(n.visto_en), t.historia) < (%s, %s)"
+            corte = f"AND (max({VISTO}), t.historia) < (%s, %s)"
             valores += [_utc(antes[1]), antes[0]]
         filas = self._db.execute(
-            "SELECT t.historia, max(n.visto_en) FROM temas t JOIN notas n ON n.id = t.id"
-            f" GROUP BY t.historia HAVING count(DISTINCT n.fuente) >= %s {corte}"
-            " ORDER BY max(n.visto_en) DESC, t.historia DESC LIMIT %s",
+            f"SELECT t.historia, max({VISTO}) FROM temas t JOIN notas n ON n.id = t.id"
+            f" GROUP BY t.historia HAVING max({VISTO}) IS NOT NULL"
+            f" AND count(DISTINCT n.fuente) >= %s {corte}"
+            f" ORDER BY max({VISTO}) DESC, t.historia DESC LIMIT %s",
             (*valores, limite),
         )
         return [(id, _utc(ultima)) for id, ultima in filas]
 
     def miembros_de(self, historias: list[int]) -> list[Miembro]:
         filas = self._db.execute(
-            f"SELECT {FILA}, t.historia, t.puntaje, t.asignada_en"
+            f"SELECT {FILA}, t.historia, t.puntaje, {_instante('t.asignada_en')}"
             f" FROM temas t JOIN notas n ON n.id = t.id {CON_ENLACE}"
-            " WHERE t.historia = ANY(%s) ORDER BY n.visto_en, n.id",
+            f" WHERE t.historia = ANY(%s) ORDER BY {VISTO}, n.id",
             (historias,),
         )
         return [
-            Miembro(id, url, fuente, titulo, _utc(visto), *resto,
-                    _utc(asignada))
+            Miembro(id, url, fuente, titulo, _fecha(visto), *resto, _fecha(asignada))
             for id, url, fuente, titulo, visto, *resto, asignada in filas
         ]
 

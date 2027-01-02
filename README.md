@@ -85,8 +85,11 @@ cotejo historia huachicol    # la cronología, con copias y parecidas
   «versión N de #id», con el id de la primera. Dice que el texto cambió, no qué
   cambió. Ninguno de los dos sabe si una nota trata del caso o solo lo menciona.
 - Una ronda vuelve a visitar las notas vistas hace menos de 48 horas que llevan
-  6 o más sin visita, y guarda una versión nueva si el texto cambió. No hay
-  programador: las rondas las lanzas tú (cron, systemd).
+  6 o más sin visita, y guarda una versión nueva si el texto cambió. `cotejo ronda`
+  hace una sola; para repetirla hay unidades de systemd y un compose
+  ([docs/despliegue.md](docs/despliegue.md)).
+- `cotejo excluir URL` impide que una dirección se vuelva a capturar
+  ([docs/correcciones.md](docs/correcciones.md)).
 - Los errores de captura, incluidos los fallos del extractor de texto, quedan en
   la tabla `errores`:
   `sqlite3 cotejo.db 'SELECT cuando, fuente, mensaje FROM errores'`.

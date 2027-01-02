@@ -52,6 +52,8 @@ def registrar(comandos, comun: argparse.ArgumentParser) -> None:
 def _revisar(rutas: list[Path], base: str, sobrescribir: bool) -> None:
     """Antes de escribir nada: que no se pise la base ni algo que ya exista."""
     for ruta in rutas:
+        if not ruta.parent.is_dir():
+            raise NoExportado(f"no existe la carpeta {ruta.parent}")
         if ruta.exists() and os.path.exists(base) and os.path.samefile(ruta, base):
             raise NoExportado(f"{ruta} es la base de datos")
         if not sobrescribir and os.path.lexists(ruta):
@@ -85,7 +87,10 @@ def exportar(almacen: Almacen, args: argparse.Namespace, base: str) -> str:
             f"los lotes están alterados: {error}. Mira `cotejo verificar`"
         ) from None
     except OSError as error:
-        raise NoExportado(str(error)) from None
+        # No `str(error)`: citaría el archivo temporal.
+        raise NoExportado(
+            f"no se pudo escribir en {salida}: {error.strerror or error}"
+        ) from None
     except (*ILEGIBLE, sqlite3.Error) as error:
         raise NoExportado(
             f"hay un dato ilegible en la base ({error}). Mira `cotejo verificar`"

@@ -24,7 +24,7 @@
       </select>
     </div>
   </div>
-  <p class="datos">Busca el texto tal cual: distingue acentos, pero no mayúsculas.</p>
+  <p class="datos">Busca el texto tal cual: distingue acentos, pero no mayúsculas. No mira el texto completo, solo el título y el principio que se enseña.</p>
 {% endcall %}
 {% if notas %}
 <h2 class="datos">{{ p.cuantos(total, "nota", "notas") }}{% if q %} con «{{ q }}»{% endif %}{% if medio %} de {{ medio }}{% endif %}{% if pagina > 1 %}, página {{ pagina }}{% endif %}</h2>
@@ -35,7 +35,7 @@
     <h3><a href="/nota/{{ n.id }}">{{ p.titulo(n.titulo) }}</a></h3>
     {% if n.extracto %}<p class="extracto-corto">{{ n.extracto }}</p>{% endif %}
     {{ p.relacion(n) }}
-    {% if n.coincide_en == "texto" %}<span class="marca-nota">Coincide en el texto</span>{% endif %}
+    {% if n.coincide_en == "extracto" %}<span class="marca-nota">Coincide en el extracto</span>{% endif %}
   </li>
 {% endfor %}
 </ol>

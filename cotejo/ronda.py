@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from cotejo.agrupar import UMBRAL_TEMA, agrupar, completar_vectores
-from cotejo.almacen.base import Almacen
+from cotejo.almacen.base import Almacen, Excluida
 from cotejo.cortesia import SitioOmitido
 from cotejo.deduplicar import clasificar
 from cotejo.descargar import Descargador, ErrorDescarga
@@ -59,7 +59,8 @@ def ronda(
     """Captura las fuentes una tras otra; un fallo se registra y se sigue.
 
     Baja las URLs del RSS que no estén archivadas (como mucho `limite` notas
-    nuevas por fuente) y vuelve a visitar las que toque revisar, dentro de
+    nuevas por fuente) y vuelve a visitar las que toque revisar, sin pedir las
+    excluidas y dentro de
     MAXIMO_INTENTOS y PLAZO_FUENTE. Las pausas entre
     peticiones las pone `cortesia`. Al terminar calcula los vectores que
     falten en el archivo, agrupa por tema con `umbral` y sella lo nuevo.
@@ -148,13 +149,24 @@ def ronda(
             cerrados.add(sitio)
             anotar_error(fuente, f"{sitio}: no se le pide nada en esta ronda")
 
+    def excluida(url: str) -> bool:
+        """Si no se puede saber, no lo está: `guardar` lo vuelve a mirar."""
+        try:
+            return almacen.excluida(url)
+        except Exception:
+            return False
+
     def intentar(url: str, fuente: Fuente, descargar: Descargador) -> bool:
         sitio = urlsplit(url).netloc.lower()
         if sitio in cerrados:
             return False
         try:
             guardada = capturar(url, fuente, descargar)
+        except Excluida:  # la excluyeron mientras se bajaba
+            return False
         except Exception as error:  # una nota rara no detiene la ronda
+            if excluida(url):  # ídem: que su dirección no quede en `errores`
+                return False
             anotar_error(fuente.nombre, f"{url}: {error!r}")
             if isinstance(error, ErrorDescarga):
                 bloqueo(fuente.nombre, sitio, error.estado)
@@ -205,6 +217,8 @@ def ronda(
             if time.monotonic() >= hasta:
                 anotar_error(fuente.nombre, "sin tiempo para más revisitas")
                 break
+            if excluida(url):
+                continue
             intentar(url, fuente, descargar)
             # Aunque falle o no cambie cuenta como visita: no insistir enseguida.
             # Con el sitio cerrado no: queda pendiente para otra ronda.
@@ -219,7 +233,7 @@ def ronda(
             if urlsplit(url).netloc.lower() in cerrados:
                 continue
             try:
-                if almacen.id_ultima(url) is not None:
+                if almacen.excluida(url) or almacen.id_ultima(url) is not None:
                     continue
             except Exception as error:
                 anotar_error(fuente.nombre, f"{url}: {error!r}")

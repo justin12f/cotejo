@@ -27,9 +27,11 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp
 
 from cotejo import sello
-from cotejo.almacen import abrir, abrir_lectura, es_postgres
+from cotejo.almacen import abrir_lectura, es_postgres
 from cotejo.almacen.base import Almacen, BaseAntigua, SinBase
 from cotejo.web import vista
+from cotejo.web.ajustes import Ajustes
+from cotejo.web.limite import Limitar
 from cotejo.web.proteger import Proteger
 from cotejo.web.textos import legible
 
@@ -46,7 +48,9 @@ ERRORES = {
     400: "La dirección o el envío tienen un dato que no vale.",
     404: "Aquí no hay nada con esa dirección.",
     405: "Este archivo es de solo lectura.",
+    408: "El envío tardó demasiado en llegar. Inténtalo otra vez.",
     413: "El envío es demasiado grande: una prueba ocupa unos 3 kB.",
+    429: "Hiciste demasiadas peticiones seguidas. Espera un poco y sigue.",
     500: "Algo falló al preparar esta página. Queda anotado en el servidor.",
     503: "El archivo no responde en este momento. Inténtalo en unos minutos.",
 }
@@ -100,6 +104,10 @@ def _enlace(url: str) -> str | None:
     return url if partes.scheme in ("http", "https") and partes.netloc else None
 
 
+def _es_correo(contacto: str) -> bool:
+    return not contacto.startswith(("http://", "https://"))
+
+
 def _con(ruta: str, **parametros: object) -> str:
     """Una dirección con los parámetros que tengan valor."""
     consulta = urlencode({c: v for c, v in parametros.items() if v not in (None, "")})
@@ -119,9 +127,10 @@ plantillas = Environment(
 )
 plantillas.filters.update(fecha=_fecha, iso=_iso, enlace=_enlace, numero=_numero)
 plantillas.globals["con"] = _con
+plantillas.tests["correo"] = _es_correo
 
 
-def _html(plantilla: str, estado: int = 200, **datos: object) -> HTMLResponse:
+def _pagina(plantilla: str, estado: int = 200, **datos: object) -> HTMLResponse:
     return HTMLResponse(
         plantillas.get_template(plantilla).render(datos, estado=estado), estado
     )
@@ -173,14 +182,22 @@ class Lector:
         if not self.turnos.acquire(timeout=ESPERA):
             raise Aviso(503, "Hay demasiadas consultas a la vez. Inténtalo en unos segundos.")
         try:
-            almacen = self._abrir()
+            almacen = abrir_lectura(self.destino)
             try:
                 with almacen.leyendo() if instantanea else nullcontext():
                     yield almacen
             finally:
                 almacen.cerrar()
+        except SinBase:
+            # No vale enseñar un archivo vacío: puede ser una ruta mal puesta.
+            registro.error("No hay una base de Cotejo en %s", "esa base de Postgres"
+                           if es_postgres(self.destino) else self.destino)
+            raise Aviso(
+                503, "No hay ningún archivo donde se buscó. Quien lo administra debe"
+                " revisar COTEJO_DB o --db; si es nuevo, lo crea `cotejo ronda`.",
+            ) from None
         except BaseAntigua as error:
-            registro.error("A la base le faltan tablas: %s", error)
+            registro.error("A la base le falta: %s", error)
             raise Aviso(
                 503, "La base es de una versión anterior de Cotejo. Quien la administra"
                 " la actualiza con cualquier comando, por ejemplo `cotejo temas`.",
@@ -191,30 +208,32 @@ class Lector:
         finally:
             self.turnos.release()
 
-    def _abrir(self) -> Almacen:
-        try:
-            return abrir_lectura(self.destino)
-        except SinBase:
-            return abrir(":memory:")  # un archivo vacío, que se olvida al cerrar
-
 
 # --- Rutas
 
 
-def crear(destino: str) -> ASGIApp:
+def crear(destino: str, ajustes: Ajustes = Ajustes()) -> ASGIApp:
     """La aplicación sobre una base: un archivo SQLite o un DSN de Postgres."""
+    contacto = ajustes.contacto
     leer = Lector(destino)
     app = FastAPI(
         title="API de Cotejo",
         description="Solo lectura. Dice lo que el archivo vio, no qué es verdad. Las"
         " fechas van en UTC. `siguiente` es la dirección de la página que sigue.",
         version="1",
+        contact=contacto and {
+            "name": "Correcciones y datos personales",
+            "email" if _es_correo(contacto) else "url": contacto,
+        },
         openapi_url="/api/openapi.json",
         docs_url=None,  # cargan guiones de otros sitios
         redoc_url=None,
         redirect_slashes=False,
     )
     app.mount("/estatico", StaticFiles(directory=AQUI / "estatico"))
+
+    def _html(plantilla: str, estado: int = 200, **datos: object) -> HTMLResponse:
+        return _pagina(plantilla, estado, contacto=contacto, **datos)
 
     def html(ruta: str):
         return app.get(ruta, include_in_schema=False)
@@ -254,6 +273,11 @@ def crear(destino: str) -> ASGIApp:
         """El proceso responde. No mira la base."""
         return _json({"estado": "ok"})
 
+    @app.get("/api/contacto")
+    async def api_contacto() -> Response:
+        """Dónde pedir correcciones o la retirada de datos personales."""
+        return _json({"contacto": contacto})
+
     # --- Inicio e historias
 
     def _historias(ruta: str, medios: int, antes: str | None) -> dict:
@@ -274,7 +298,7 @@ def crear(destino: str) -> ASGIApp:
         return _html(
             "inicio.html", **datos, min_medios=medios, seguido=bool(antes),
             total=sum(m["notas"] for m in archivo), cuantos_medios=len(archivo),
-            ultima=max((m["ultima_vez"] for m in archivo), default=None),
+            ultima=max((m["ultima_vez"] for m in archivo if m["ultima_vez"]), default=None),
         )
 
     @app.get("/api/historias")
@@ -335,7 +359,9 @@ def crear(destino: str) -> ASGIApp:
         q: Busqueda = "", medio: Busqueda = "", orden: Orden = "recientes",
         pagina: Pagina = 1,
     ) -> Response:
-        """Notas que contienen `q` en el título o el texto; sin `q`, todas."""
+        """Notas que contienen `q` en el título o en el extracto; sin `q`, todas.
+
+        No busca en el resto del texto, que no se sirve."""
         return _json(_buscar("/api/buscar", q, medio, orden, pagina))
 
     def _nota(id: int) -> dict:
@@ -434,10 +460,14 @@ def crear(destino: str) -> ASGIApp:
     def metodo() -> Response:
         return _html("metodo.html")
 
-    return Proteger(app)
+    def frenada(request: Request) -> Response:
+        return _error(request, 429, ERRORES[429])
+
+    return Proteger(Limitar(app, ajustes, frenada))
 
 
-def servir(destino: str, host: str, puerto: int) -> None:
+def servir(destino: str, host: str, puerto: int, ajustes: Ajustes) -> None:
     """Atiende hasta que la interrumpan. No anota quién pide ni qué busca."""
-    uvicorn.run(crear(destino), host=host, port=puerto, access_log=False,
-                server_header=False)
+    # proxy_headers: la IP de quien pide la decide `limite.py`.
+    uvicorn.run(crear(destino, ajustes), host=host, port=puerto, access_log=False,
+                server_header=False, proxy_headers=False)

@@ -18,6 +18,7 @@ from cotejo.almacen import abrir  # noqa: E402
 from cotejo.modelos import Nota  # noqa: E402
 from cotejo.sello import comprobar, prueba, sellar  # noqa: E402
 from cotejo.web import app as web  # noqa: E402
+from cotejo.web.ajustes import Ajustes  # noqa: E402
 
 AHORA = datetime(2027, 1, 1, 18, 5, tzinfo=timezone.utc)  # 12:05 en el centro de México
 MALO = '<script>alert(1)</script><img src=x onerror="alert(2)">'
@@ -51,7 +52,7 @@ def historia(almacen, *ids):
 
 
 def cliente(destino):
-    return TestClient(web.crear(destino), raise_server_exceptions=False)
+    return TestClient(web.crear(destino, Ajustes(limite=0)), raise_server_exceptions=False)
 
 
 @pytest.fixture
@@ -91,12 +92,31 @@ def test_salud_no_depende_de_la_base():
     assert roto.get("/salud").status_code == 200
 
 
-@pytest.mark.parametrize("ruta", PAGINAS + API)
-def test_sin_base_responde_y_no_la_crea(tmp_path, ruta):
-    respuesta = cliente(str(tmp_path / "nada.db")).get(ruta)
+CON_BASE = [r for r in PAGINAS + API if r not in ("/metodo", "/comprobar")]
 
-    assert respuesta.status_code == 200
+
+@pytest.mark.parametrize("ruta", CON_BASE)
+def test_sin_base_lo_dice_y_no_la_crea(tmp_path, ruta):
+    """Una ruta mal puesta no puede pasar por un archivo vacío."""
+    respuesta = cliente(str(tmp_path / "secreta.db")).get(ruta)
+
+    assert respuesta.status_code == 503
+    assert "COTEJO_DB" in texto_de(respuesta) and "secreta" not in respuesta.text
+    assert "está vacío" not in texto_de(respuesta)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("ruta", ["/metodo", "/comprobar", "/salud"])
+def test_lo_que_no_usa_la_base_responde_sin_ella(tmp_path, ruta):
+    assert cliente(str(tmp_path / "nada.db")).get(ruta).status_code == 200
+
+
+def test_un_postgres_sin_tablas_tambien_lo_dice(destino):
+    if not destino.startswith("postgresql"):
+        pytest.skip("solo Postgres")
+    respuesta = cliente(destino).get("/")
+
+    assert respuesta.status_code == 503 and "COTEJO_DB" in texto_de(respuesta)
 
 
 @pytest.mark.parametrize("ruta", PAGINAS + API)
@@ -104,11 +124,8 @@ def test_con_la_base_vacia_responde(destino, almacen, ruta):
     assert cliente(destino).get(ruta).status_code == 200
 
 
-def test_sin_base_lo_dice(tmp_path):
-    web_ = cliente(str(tmp_path / "nada.db"))
-
-    assert "todavía está vacío" in texto_de(web_.get("/"))
-    assert web_.get("/nota/1").status_code == 404
+def test_con_la_base_vacia_lo_dice(destino, almacen):
+    assert "todavía está vacío" in texto_de(cliente(destino).get("/"))
 
 
 def test_una_base_antigua_dice_que_hacer(tmp_path):
@@ -246,7 +263,7 @@ def test_nota_que_no_se_puede_leer(sitio, almacen):
 
 
 def test_buscar(sitio):
-    texto = texto_de(sitio.get("/buscar", params={"q": "ERRATAS"}))
+    texto = texto_de(sitio.get("/buscar", params={"q": "CORREGIDO"}))
     assert "1 nota" in texto and "Título corregido" in texto
 
     nada = sitio.get("/buscar", params={"q": "inexistente"})
@@ -461,20 +478,93 @@ def test_ninguna_respuesta_lleva_el_texto_completo(destino, almacen):
         assert "Autora Secreta" not in cuerpo
 
 
-def test_buscar_una_frase_no_ensena_lo_que_la_rodea(destino, almacen):
+def test_la_busqueda_solo_mira_lo_que_se_ensena(destino, almacen):
+    """Ni el texto oculto ni lo que cambió se pueden ir adivinando."""
     almacen.guardar(nota())
+    almacen.guardar(nota(version="2", hora=1, texto=f"a {TEXTO} agregado al final"))
+    web_ = cliente(destino)
+    (segunda, primera) = web_.get("/api/buscar").json()["notas"]
+    visible = primera["extracto"].rstrip("…")
 
-    (hallada,) = cliente(destino).get("/api/buscar?q=huachicol250").json()["notas"]
+    for q in ("huachicol250", "agregado al final", "agregado", TEXTO[:199] + "x"):
+        assert web_.get("/api/buscar", params={"q": q}).json()["total"] == 0
+        assert "Ninguna nota" in texto_de(web_.get("/buscar", params={"q": q}))
+    oculto = len(visible) - 20
+    assert web_.get("/api/buscar", params={
+        "q": nota().texto[oculto : oculto + 60]}).json()["total"] == 0
 
-    assert hallada["coincide_en"] == "texto"
-    assert "huachicol249" not in json.dumps(hallada)
+    hallada = web_.get("/api/buscar", params={"q": visible[-60:].upper()}).json()
+    assert hallada["total"] == 2
+    assert hallada["notas"][0]["coincide_en"] == "extracto"
+
+
+def test_lo_oculto_de_un_texto_corto_tampoco_se_busca(destino, almacen):
+    almacen.guardar(nota(texto="Al principio se ve esto y al final viene lo oculto"))
+    web_ = cliente(destino)
+
+    assert web_.get("/api/buscar?q=oculto").json()["total"] == 0
+    assert web_.get("/api/buscar?q=principio").json()["total"] == 1
+
+
+def test_buscar_en_un_texto_que_no_es_utf8(tmp_path):
+    ruta = str(tmp_path / "a.db")
+    almacen = abrir(ruta)
+    almacen.guardar(nota())
+    almacen._db.execute("UPDATE notas SET titulo = CAST(x'41ff42' AS TEXT),"
+                        " texto = CAST(x'41ff42' || texto AS TEXT)")
+    almacen._db.commit()
+    almacen.cerrar()
+
+    assert cliente(ruta).get("/api/buscar?q=huachicol1").json()["total"] == 1
+
+
+# --- Una fecha dañada
+
+
+@pytest.mark.parametrize("mala", ["ayer", "", "2027-01-01T10:00:00", "infinity",
+                                  "0001-01-01T00:00:00+14:00", "9999-12-31T23:00:00-14:00"])
+def test_una_fecha_danada_no_tumba_los_listados(sitio, almacen, destino, mala):
+    """La nota sale sin fecha, al final, y lo demás igual."""
+    if destino.startswith("postgresql"):
+        if mala != "infinity":
+            pytest.skip("Postgres no la admite o la convierte")
+    almacen._db.execute(
+        f"UPDATE notas SET visto_en = '{mala}' WHERE id = {sitio.ids['c']}")
+    almacen._db.execute(
+        f"UPDATE notas SET visto_en = '{mala}' WHERE fuente = 'Medio b'")
+    almacen._db.commit()
+    a, b, a2, c = (sitio.ids[x] for x in ("a", "b", "a2", "c"))
+
+    for ruta in [*PAGINAS, *API, f"/historia/{a}", f"/api/historias/{a}", f"/nota/{a}",
+                 f"/api/notas/{a}"]:
+        assert sitio.get(ruta).status_code == 200, ruta
+    for orden, ids in (("recientes", [a2, a, c, b]), ("antiguas", [a, a2, b, c])):
+        notas = sitio.get(f"/api/buscar?orden={orden}").json()["notas"]
+        assert [n["id"] for n in notas] == ids
+        assert [n["visto_en"] is None for n in notas] == [False, False, True, True]
+    assert "fecha ilegible" in texto_de(sitio.get("/buscar"))
+    assert "fecha ilegible" in texto_de(sitio.get("/medios"))
+    (h,) = sitio.get("/api/historias").json()["historias"]
+    assert (h["primera_vez"], h["ultima_vez"]) == (
+        "2027-01-01T18:05:00Z", "2027-01-01T20:05:00Z")
+    danada = sitio.get(f"/nota/{c}")
+    assert danada.status_code == 500 and "no se puede leer" in texto_de(danada)
+
+
+def test_con_todas_las_fechas_danadas_los_listados_responden(sitio, almacen):
+    almacen._db.execute("UPDATE notas SET visto_en = 'infinity'")
+    almacen._db.execute("UPDATE temas SET asignada_en = 'infinity'")
+    almacen._db.commit()
+
+    for ruta in [*PAGINAS, *API, f"/historia/{sitio.ids['a']}"]:
+        assert sitio.get(ruta).status_code == 200, ruta
 
 
 # --- API
 
 
 def test_api_buscar(sitio):
-    datos = sitio.get("/api/buscar?q=erratas").json()
+    datos = sitio.get("/api/buscar?q=corregido").json()
 
     (hallada,) = datos["notas"]
     assert datos["total"] == 1 and datos["siguiente"] is None

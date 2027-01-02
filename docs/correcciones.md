@@ -27,8 +27,11 @@ Cotejo guarda lo que vio.
   administran el repositorio. También puedes abrir un issue con la plantilla
   «Retirada de datos personales», que solo pide un canal privado.
 
+Si quien administra el archivo define `COTEJO_CONTACTO`, ese contacto sale en todas
+las páginas de la web y en `GET /api/contacto`.
+
 > **Decisión abierta:** el canal privado definitivo. El aviso privado de GitHub
-> exige tener cuenta y no hay otro contacto publicado.
+> exige tener cuenta.
 
 ## Cómo se resolvería
 
@@ -37,12 +40,13 @@ Cotejo guarda lo que vio.
 3. Decidir y explicar la decisión a quien pidió.
 4. Si es un error de extracción, corregir el programa. La versión archivada no se
    reescribe: una captura posterior con otro texto queda como versión nueva.
-5. Si se retira algo, hacerlo como se describe abajo y registrarlo.
+5. Si se retira algo, excluir primero la dirección, borrar como se describe abajo y
+   registrarlo.
 
 ## Borrar algo sellado: qué pasa de verdad
 
-Cotejo no tiene ninguna orden para borrar ni para marcar una retirada. Lo que
-sigue sale del código actual:
+`cotejo excluir` impide que una dirección se vuelva a capturar, pero no hay ninguna
+orden para borrar. Lo que sigue sale del código actual:
 
 - **Borrar una nota sellada, o cambiar su URL, medio, título, texto o fechas, lo
   delata `verificar`** (salvo que se rehagan los lotes). Dirá «Nota #N: borrada
@@ -69,7 +73,7 @@ administra el archivo, no una prueba criptográfica.
 
 ### Pasos manuales (SQLite)
 
-Con las rondas detenidas y tras anotar id y lote (`SELECT lote FROM hojas WHERE
+Con las rondas detenidas, la dirección ya excluida y tras anotar id y lote (`SELECT lote FROM hojas WHERE
 id = N`). Repite para cada versión y cada copia. **Pruébalo antes en una copia.**
 
 ```sql
@@ -102,13 +106,29 @@ Después, `cotejo agrupar` vuelve a colocar las notas que quedaron sin historia,
   tablas, pero los pasos no se han probado y los restos pueden seguir en disco y
   en el registro de transacciones.
 
-### La nota puede volver
+### Que la nota no vuelva
 
-No hay lista de exclusión. Si la URL sigue en el RSS, la siguiente `ronda` la
-capturará otra vez con un id nuevo; también puede llegar desde otra URL u otro
-medio. **Hace falta desarrollar esa exclusión antes de prometer una retirada.**
-Quitar el medio de `fuentes.toml` lo evita para ese medio, a costa de todas sus
-notas.
+Si la URL sigue en el RSS, la siguiente `ronda` la capturaría otra vez con un id
+nuevo. Para evitarlo, exclúyela **antes** de borrarla:
+
+```sh
+cotejo excluir 'https://medio.example/nota'           # una o varias
+cotejo excluir --lista                                # hashes y fechas
+cotejo excluir --quitar 'https://medio.example/nota'
+```
+
+- La ronda ya no la pide ni la guarda, tampoco en las revisitas. La orden dice qué
+  notas siguen archivadas con esa dirección; no las borra ni las esconde.
+- Da igual `http` o `https`, `www.`, la `/` final, los parámetros de rastreo y el
+  fragmento. Otro subdominio (`m.`), otra ruta (`/amp`) u otros parámetros son otra
+  dirección: exclúyelos aparte.
+- **No reconoce el contenido:** la misma nota puede llegar desde otra URL u otro
+  medio.
+- La base guarda el SHA-256 de cada dirección, no la dirección. Quien ya la tenga
+  puede comprobar que está. La orden que escribes sí puede quedar en el historial de
+  tu terminal.
+- Si restauras una copia anterior, se pierden las exclusiones posteriores: repítelas
+  antes de la siguiente ronda.
 
 ## Decisiones abiertas
 
@@ -118,4 +138,5 @@ notas.
 - [ ] Plazos de respuesta, si se ofrece alguno.
 - [ ] Revisión legal según las leyes aplicables de protección de datos.
 - [ ] Dónde se publican los hashes y el registro de retiradas.
-- [ ] Desarrollar una orden de retirada con lista de exclusión.
+- [x] Lista de exclusión (`cotejo excluir`).
+- [ ] Desarrollar una orden que borre.

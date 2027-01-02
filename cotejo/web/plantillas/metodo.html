@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "piezas.html" as p %}
 {% set seccion = "metodo" %}
 {% block titulo %}Método{% endblock %}
 {% block contenido %}
@@ -12,7 +13,12 @@
 </ul>
 
 <h2>Qué se enseña</h2>
-<p>El texto es de sus autores. Aquí solo sale el principio, 300 caracteres como mucho, y fragmentos cortos de lo que cambió. Para leer la nota, abre el original.</p>
+<p>El texto es de sus autores. Aquí solo sale el principio, 300 caracteres como mucho, y fragmentos cortos de lo que cambió. Para leer la nota, abre el original. La búsqueda tampoco mira el resto: solo el título y ese principio.</p>
+
+{% if contacto %}
+<h2 id="contacto">Correcciones y datos personales</h2>
+<p>Para avisar de un error o pedir que se retire información sobre una persona, escribe a {{ p.contacto(contacto) }}. Di qué nota es, con su número o su dirección.</p>
+{% endif %}
 
 <h2>Historias y medios independientes</h2>
 <p>Las historias las arma un programa que compara de qué tratan los textos. Se equivoca: a veces junta temas distintos y a veces parte una historia en dos.</p>
@@ -30,11 +36,12 @@
 <ul class="rutas">
   <li><code>GET /api/historias?medios=2</code> Historias recientes</li>
   <li><code>GET /api/historias/{id}</code> Una historia y sus notas</li>
-  <li><code>GET /api/buscar?q=texto&amp;medio=nombre</code> Notas que contienen un texto</li>
+  <li><code>GET /api/buscar?q=texto&amp;medio=nombre</code> Notas que contienen un texto en el título o el extracto</li>
   <li><code>GET /api/notas/{id}</code> Una nota, sus versiones y qué cambió</li>
   <li><code>GET /api/notas/{id}/prueba</code> Su prueba de existencia</li>
   <li><code>GET /api/medios</code> Los medios del archivo</li>
   <li><code>POST /api/comprobar</code> Comprobar una prueba</li>
+  <li><code>GET /api/contacto</code> Dónde pedir una corrección</li>
 </ul>
-<p>Las fechas van en UTC. Si hay más resultados, <code>siguiente</code> trae la dirección de la página que sigue.</p>
+<p>Las fechas van en UTC. Si hay más resultados, <code>siguiente</code> trae la dirección de la página que sigue. Si pides demasiado seguido, la respuesta es un 429 y <code>Retry-After</code> dice cuántos segundos esperar.</p>
 {% endblock %}

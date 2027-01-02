@@ -57,6 +57,8 @@ de tiempo ([topes](../README.md#topes)).
 | `aislar.py` | Corre la limpieza y la lectura del RSS aparte, con tope de tiempo y memoria |
 | `limpiar.py` | Extrae con trafilatura y htmldate; calcula el hash del texto |
 | `deduplicar.py` | Compara con lo archivado |
+| `extracto.py` | El principio de un texto que se puede enseñar y en el que busca la web |
+| `exclusion.py` | Reconoce una dirección excluida, escrita de cualquier forma |
 | `embeddings.py` | Vectores con Ollama en `127.0.0.1`, sin proxies |
 | `agrupar.py` | Historias por coseno con el centroide |
 | `sello.py` | Lotes, verificación y pruebas |
@@ -79,12 +81,14 @@ de tiempo ([topes](../README.md#topes)).
 | `ausencias` | Cuándo una URL archivada respondió 404 o 410, y si volvió | No |
 | `extracciones` | Citas de cada nota que señaló DeepSeek, y los tokens usados | No |
 | `comparaciones` | Disputas de cada historia que señaló DeepSeek | No |
+| `exclusiones` | SHA-256 de las direcciones que no se vuelven a capturar, y desde cuándo | No |
 | `lotes` | Hash anterior, raíz, número de notas y fecha de sellado | Es la cadena |
 | `hojas` | Id y hash de cada nota sellada y su lugar | Es la cadena |
 | `anclajes` | Recibos de los lotes anclados; uno perdido no se puede volver a pedir | No |
 
 Con Postgres, `notas` guarda además el título y el texto en minúsculas
-(`titulo_plegado`, `texto_plegado`) para buscar, y el vector usa pgvector.
+(`titulo_plegado`, `texto_plegado`) y el extracto (`extracto_plegado`) para buscar, y
+el vector usa pgvector.
 
 ## El sello
 

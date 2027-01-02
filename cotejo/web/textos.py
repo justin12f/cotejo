@@ -3,11 +3,13 @@
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-MAX_EXTRACTO = 300
+from cotejo.extracto import _recortar, extracto, legible
+
+__all__ = ["cambios", "extracto", "legible"]
+
 # De cada versión se enseña, como mucho, la mitad en el extracto y un quinto en
 # lo que cambió respecto de la anterior y otro en lo que cambió en la siguiente:
 # ni sumándolo todo sale el texto completo.
-PARTE_EXTRACTO = 2
 PARTE_CAMBIOS = 5
 MAX_CAMBIOS = 600
 MAX_FRAGMENTO = 160
@@ -35,29 +37,6 @@ class Cambios:
     omitidos: int  # cambios que no se enseñan
     quitadas: int  # palabras
     agregadas: int
-
-
-def legible(texto: str) -> str:
-    """Una sola línea y sin caracteres de control: el texto viene de otros sitios."""
-    return "".join(c for c in " ".join(texto.split()) if c.isprintable())
-
-
-def _recortar(texto: str, maximo: int) -> str:
-    """Como mucho `maximo` caracteres, sin partir palabras si se puede."""
-    if len(texto) <= maximo:
-        return texto
-    if maximo < 2:
-        return ""
-    corto = texto[: maximo - 1]
-    if texto[maximo - 1] != " ":
-        corto = corto.rpartition(" ")[0] or corto
-    return corto.rstrip() + "…"
-
-
-def extracto(texto: str) -> str:
-    """El principio de un texto, para reconocerlo."""
-    texto = legible(texto)
-    return _recortar(texto, min(MAX_EXTRACTO, len(texto) // PARTE_EXTRACTO))
 
 
 def _tramos(a: list[str], b: list[str]) -> list[tuple[int, int, int, int]]:

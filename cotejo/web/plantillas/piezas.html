@@ -7,7 +7,7 @@
 {%- endmacro %}
 
 {% macro hora(fecha) -%}
-<time datetime="{{ fecha|iso }}">{{ fecha|fecha }}</time>
+{% if fecha %}<time datetime="{{ fecha|iso }}">{{ fecha|fecha }}</time>{% else %}fecha ilegible{% endif %}
 {%- endmacro %}
 
 {% macro relacion(nota) %}
@@ -36,9 +36,13 @@
 {% endif %}
 {% endmacro %}
 
+{% macro contacto(donde) -%}
+<a href="{{ "mailto:" if donde is correo }}{{ donde }}">{{ donde }}</a>
+{%- endmacro %}
+
 {% macro buscador(q="", medio="") %}
 <form class="buscador" action="/buscar" method="get" role="search">
-  <label for="q">Buscar en títulos y textos</label>
+  <label for="q">Buscar en títulos y extractos</label>
   <div class="fila">
     <input id="q" name="q" type="search" value="{{ q }}" maxlength="200" autocomplete="off" spellcheck="false">
     <button>Buscar</button>

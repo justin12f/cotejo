@@ -37,6 +37,17 @@ def test_extracto_nunca_es_el_texto_completo(texto):
     assert len(corto.rstrip("…")) <= len(legible(texto)) / 2
 
 
+@pytest.mark.parametrize("texto", [
+    "a\n" * 5000, " " * 50_000 + LARGO, "\u202e" * 50_000 + LARGO, LARGO, "x" * 1001,
+    "ñ " * 299, "ab" * 300, "ab" * 299,
+])
+def test_extracto_no_depende_de_cuanto_se_lee(texto):
+    from cotejo.extracto import _recortar
+
+    entero = legible(texto)
+    assert extracto(texto) == _recortar(entero, min(300, len(entero) // 2))
+
+
 def test_cambios_muestra_lo_cambiado_con_contexto():
     c = cambios(f"{LARGO} desvió 3 millones de pesos {LARGO}",
                 f"{LARGO} desvió 5 millones de pesos {LARGO}")

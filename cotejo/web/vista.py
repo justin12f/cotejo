@@ -49,17 +49,18 @@ def _fila(fila: Fila) -> dict:
 
 
 def _historia(grupo: Tema) -> dict:
-    primera, ultima = grupo.notas[0], grupo.notas[-1]
+    # En orden; las que no se pueden leer van al final.
+    vistas = [n.visto_en for n in grupo.notas if n.visto_en]
     return {
         "id": grupo.id,
-        "titulo": legible(primera.titulo),
+        "titulo": legible(grupo.notas[0].titulo),
         "medios_independientes": [
             legible(medio) for medio in medios_independientes(grupo.notas)
         ],
         "total_notas": len(grupo.notas),
-        "primera_vez": primera.visto_en,
-        "ultima_vez": ultima.visto_en,
-        "agrupada_en": max(n.asignada_en for n in grupo.notas),
+        "primera_vez": vistas[0] if vistas else None,
+        "ultima_vez": vistas[-1] if vistas else None,
+        "agrupada_en": max((n.asignada_en for n in grupo.notas if n.asignada_en), default=None),
     }
 
 
@@ -118,10 +119,8 @@ def buscar(
             {
                 **_fila(fila),
                 "extracto": extracto(fila.texto),
-                # Solo dónde: enseñar lo que rodea a lo buscado dejaría sacar el
-                # texto entero a base de búsquedas.
                 "coincide_en": None if not texto
-                else "titulo" if fila.en_titulo else "texto",
+                else "titulo" if fila.en_titulo else "extracto",
             }
             for fila in filas
         ],
