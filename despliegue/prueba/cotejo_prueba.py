@@ -13,8 +13,10 @@ from cotejo import descargar, red
 from cotejo.cli import main
 
 if __name__ == "__main__":
-    red._EXCEPCIONES_DE_PRUEBA = frozenset(
-        destino[:2] for *_, destino in socket.getaddrinfo("medio", 8080)
-    )
+    try:
+        destinos = socket.getaddrinfo("medio", 8080)
+    except socket.gaierror:
+        destinos = []  # al restaurar en limpio ya no está: sin excepción
+    red._EXCEPCIONES_DE_PRUEBA = frozenset(destino[:2] for *_, destino in destinos)
     descargar._OPCIONES_DE_PRUEBA = ("--allow-private-network",)
     sys.exit(main())

@@ -60,18 +60,21 @@ Cada servicio tiene un tope fijo y sin memoria de intercambio. Se cambian en `.e
 
 | Servicio | Memoria | Procesadores | Variables |
 |---|---|---|---|
-| Ollama (opcional) | 2.5 GB | 1 | `COTEJO_MEM_OLLAMA`, `COTEJO_CPU_OLLAMA` |
-| Rondas | 1 GB | 1 | `COTEJO_MEM_RONDAS`, `COTEJO_CPU_RONDAS` |
+| Ollama (opcional) | 2.25 GB | 1 | `COTEJO_MEM_OLLAMA`, `COTEJO_CPU_OLLAMA` |
+| Rondas | 1.25 GB | 1 | `COTEJO_MEM_RONDAS`, `COTEJO_CPU_RONDAS` |
 | Postgres | 768 MB | 0.5 | `COTEJO_MEM_POSTGRES`, `COTEJO_CPU_POSTGRES` |
 | Web | 384 MB | 0.5 | `COTEJO_MEM_WEB`, `COTEJO_CPU_WEB` |
 
-Suman 4.6 GB, o 2.1 GB sin Ollama. Son topes, no lo que se usa siempre. Construir
+Suman 4.6 GB, o 2.4 GB sin Ollama. Son topes, no lo que se usa siempre. Construir
 la imagen gasta aparte. Un comando con `docker compose run rondas` es otro
 contenedor, con su propio tope.
 
-Medido el 1 de enero de 2027 en un Intel Core Ultra 7 255H, con esos topes: el
-vector de un texto de 8000 caracteres, el máximo que se envía, tardó de 8.1 a 8.9 s
-(cuatro textos). Ollama llegó a su tope de 2.5 GB y el sistema recuperó memoria de
+En rondas, una página que acapara memoria hasta que Obscura la abandona llevó el
+contenedor a 841 MB.
+
+Medido el 1 de enero de 2027 en un Intel Core Ultra 7 255H, con 2.5 GB para Ollama
+(no se ha medido con los 2.25 de ahora): el vector de un texto de 8000 caracteres, el máximo que se envía, tardó de 8.1 a 8.9 s
+(cuatro textos). Ollama llegó a ese tope y el sistema recuperó memoria de
 archivos sin cerrarlo; 1.5 GB no eran recuperables. Con un procesador más lento
 tardará más: Cotejo espera 120 s por vector y después deja la nota pendiente.
 
@@ -161,7 +164,9 @@ despliegue/prueba-local.sh
 ```
 
 Construye la imagen y levanta otro proyecto de compose con un medio inventado y sin
-salida a internet. Hace una ronda real con Obscura, comprueba el candado y la web,
+salida a internet. Comprueba que la imagen no llega a la red
+interna, hace una ronda real con Obscura (con un permiso que solo existe en esa
+prueba), comprueba el candado y la web,
 copia, daña la base, restaura, y restaura otra vez en un Postgres vacío. Al
 terminar borra lo que creó. Con `COTEJO_SIN_WEB=1` se salta la web.
 
