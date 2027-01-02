@@ -91,7 +91,8 @@ cotejo verificar --hash HASH   # un hash publicado antes, fuera de la base
 ```
 
 Confirma que la cadena aún contiene ese lote; cubre ese y los anteriores, no los
-posteriores. Cotejo no publica hashes por su cuenta.
+posteriores. Cotejo no publica hashes por su cuenta; anclarlos con OpenTimestamps
+está preparado y apagado (ver [Anclaje](anclaje.md)).
 
 > **Decisión abierta:** dónde y cada cuánto publicará el proyecto sus hashes.
 

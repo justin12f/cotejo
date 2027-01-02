@@ -74,6 +74,16 @@ class Hoja:
     hoja: str  # hash de la nota al sellarla
 
 
+@dataclass
+class Recibo:
+    """Prueba de que el hash de un lote se publicó fuera (ver `cotejo.anclaje`)."""
+
+    hash: str  # del lote, en hexadecimal
+    lote: int  # qué número tenía al anclarlo
+    recibo: bytes  # archivo .ots
+    enviado_en: str  # según esta máquina: no prueba nada
+
+
 class Almacen(Protocol):
     def guardar(self, nota: Nota) -> int:
         """Guarda la nota; si su hash es el de la última versión, devuelve ese id."""
@@ -165,6 +175,12 @@ class Almacen(Protocol):
 
     def hoja_de(self, id: int) -> Hoja | None:
         """La hoja de una nota, aunque la nota ya no esté."""
+
+    def guardar_recibo(self, recibo: Recibo) -> None:
+        """Guarda un recibo; si ya había uno de ese hash, cambia solo su contenido."""
+
+    def recibos(self) -> list[Recibo]:
+        """Todos los recibos, por lote."""
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         """Guarda un error de captura."""

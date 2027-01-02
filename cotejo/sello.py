@@ -187,7 +187,22 @@ def _hash_lote(datos: dict) -> str:
     ).hexdigest()
 
 
+def lote_canonico(lote: Lote) -> bytes:
+    """Los bytes cuyo SHA-256 es el hash del lote."""
+    return _canonico({c: v for c, v in asdict(lote).items() if c != "hash"})
+
+
 # --- Sobre el almacén
+
+
+def cadena(almacen: Almacen) -> list[Lote]:
+    """Todos los lotes; lanza `CadenaRota` si están alterados. No mira las notas."""
+    with almacen.leyendo():
+        lotes = almacen.lotes()
+        fallos = _fallos_cadena(lotes, _por_lote(almacen.hojas()))
+    if fallos:
+        raise CadenaRota("; ".join(f"lote {n}: {fallo}" for n, fallo in fallos))
+    return lotes
 
 
 def sellar(almacen: Almacen) -> Sellado:
