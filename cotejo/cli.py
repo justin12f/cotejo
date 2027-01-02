@@ -3,8 +3,8 @@
 Capturar y buscar: `ronda`, `buscar`, `historia`. Temas: `agrupar`, `temas`,
 `tema`. Prueba de existencia: `sellar`, `verificar`, `prueba`, `comprobar`.
 Publicarla fuera, solo si se pide y se confirma: `anclar`, `anclajes`.
-Sacar a archivos: `exportar`. Los del análisis están en
-`cotejo/analisis/comandos.py`.
+Consultar desde el navegador: `web`. Sacar a archivos: `exportar`. Los del
+análisis están en `cotejo/analisis/comandos.py`.
 """
 
 import argparse
@@ -55,6 +55,13 @@ def _id(texto: str) -> int:
     numero = _natural(texto)
     if numero >= 2**63:  # no cabe en la base
         raise argparse.ArgumentTypeError("no es un id")
+    return numero
+
+
+def _puerto(texto: str) -> int:
+    numero = int(texto)
+    if not 1 <= numero <= 65535:
+        raise argparse.ArgumentTypeError("un puerto va de 1 a 65535")
     return numero
 
 
@@ -133,6 +140,14 @@ def _argumentos() -> argparse.ArgumentParser:
     orden = comandos.add_parser("comprobar",
                                 help="comprobar una prueba, sin la base")
     orden.add_argument("archivo", metavar="ARCHIVO", help="lo que dio `prueba`")
+
+    orden = comandos.add_parser("web", parents=[comun],
+                                help="consultar el archivo desde el navegador")
+    orden.add_argument("--host", default="127.0.0.1", metavar="H",
+                       help="dirección en la que escucha (por omisión: %(default)s,"
+                       " solo esta máquina)")
+    orden.add_argument("--puerto", type=_puerto, default=8000, metavar="P",
+                       help="por omisión: %(default)s")
 
     # Sin abreviaturas: la confirmación se escribe entera.
     orden = comandos.add_parser(
@@ -439,6 +454,20 @@ def main(argv: list[str] | None = None) -> None:
     ia = analisis.preparar(args)
 
     destino = args.db or os.environ.get("COTEJO_DB") or "cotejo.db"
+    if args.comando == "web":
+        try:
+            # Aquí dentro: los demás comandos no necesitan el extra.
+            from cotejo.web.app import servir
+
+            servir(destino, args.host, args.puerto)
+        except ModuleNotFoundError as error:
+            modulo = (error.name or "").partition(".")[0]
+            extra = {"psycopg": "postgres", "fastapi": "web", "starlette": "web",
+                     "jinja2": "web", "uvicorn": "web"}.get(modulo)
+            if extra is None:
+                raise
+            parser.error(f"falta un extra: instala cotejo[{extra}]")
+        return
     if (
         args.comando in ("verificar", "exportar", "anclar", "anclajes")
         and not destino.startswith(("postgresql://", "postgres://"))

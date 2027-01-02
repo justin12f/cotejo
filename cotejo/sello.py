@@ -454,12 +454,14 @@ def _sin_repetidas(pares: list[tuple[str, object]]) -> dict:
     return datos
 
 
-def leer_prueba(archivo: str | Path) -> object:
+def interpretar_prueba(texto: str) -> object:
     """Lee el JSON de una prueba, sin comprobarla; ValueError si no lo es."""
     try:
-        return json.loads(
-            Path(archivo).read_text(encoding="utf-8"),
-            object_pairs_hook=_sin_repetidas,
-        )
+        return json.loads(texto, object_pairs_hook=_sin_repetidas)
     except RecursionError:
         raise ValueError("demasiados niveles") from None
+
+
+def leer_prueba(archivo: str | Path) -> object:
+    """Como `interpretar_prueba`, desde un archivo."""
+    return interpretar_prueba(Path(archivo).read_text(encoding="utf-8"))

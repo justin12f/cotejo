@@ -16,7 +16,8 @@ Además, cuenta qué medio vimos primero y qué notas editó o retiró cada uno
 
 Todo corre en tu máquina y no usa servicios de pago, salvo `cotejo extraer`: es
 opcional, está apagado sin una clave de DeepSeek y, si lo usas, le manda texto de
-las notas y cuesta dinero. No hay web ni API.
+las notas y cuesta dinero. `cotejo web` abre en tu máquina unas páginas y una API
+para consultar el archivo, de solo lectura ([docs/web.md](docs/web.md)).
 
 Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio
@@ -252,7 +253,7 @@ conexión: revísala antes de compartirla.
 ## Pruebas
 
 ```sh
-pip install '.[dev]'
+pip install '.[dev,web]'      # sin `web` se saltan las pruebas de la web
 pytest
 ```
 
@@ -261,7 +262,7 @@ No salen a internet. Las que usan Obscura lo prueban contra un servidor en
 con un usuario que pueda crear la extensión `vector`:
 
 ```sh
-pip install '.[dev,postgres]'
+pip install '.[dev,web,postgres]'
 COTEJO_TEST_PG='postgresql://usuario:contraseña@localhost/pruebas' pytest
 ```
 
