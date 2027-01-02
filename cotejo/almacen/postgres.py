@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg
 
-from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, SinVectores
+from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, Recibo, SinVectores
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS hojas (
     posicion INTEGER NOT NULL,
     hoja TEXT NOT NULL,
     UNIQUE (lote, posicion)
+);
+CREATE TABLE IF NOT EXISTS anclajes (
+    hash TEXT PRIMARY KEY,
+    lote INTEGER NOT NULL,
+    recibo BYTEA NOT NULL,
+    enviado_en TEXT NOT NULL
 );
 """
 # Python no admite `infinity` ni años fuera de 1 a 9999: llegan como NULL. El
@@ -397,6 +403,20 @@ class AlmacenPostgres:
             "SELECT id, lote, posicion, hoja FROM hojas WHERE id = %s", (id,)
         ).fetchone()
         return fila and Hoja(*fila)
+
+    def guardar_recibo(self, recibo: Recibo) -> None:
+        self._db.execute(
+            "INSERT INTO anclajes (hash, lote, recibo, enviado_en)"
+            " VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (hash) DO UPDATE SET recibo = excluded.recibo",
+            (recibo.hash, recibo.lote, recibo.recibo, recibo.enviado_en),
+        )
+
+    def recibos(self) -> list[Recibo]:
+        filas = self._db.execute(
+            "SELECT hash, lote, recibo, enviado_en FROM anclajes ORDER BY lote, hash"
+        )
+        return [Recibo(*fila) for fila in filas]
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         self._db.execute(

@@ -2,6 +2,7 @@
 
 Capturar y buscar: `ronda`, `buscar`, `historia`. Temas: `agrupar`, `temas`,
 `tema`. Prueba de existencia: `sellar`, `verificar`, `prueba`, `comprobar`.
+Publicarla fuera, solo si se pide y se confirma: `anclar`, `anclajes`.
 """
 
 import argparse
@@ -22,6 +23,14 @@ from cotejo.fuentes import leer_fuentes
 from cotejo.ronda import Resumen, ronda
 from cotejo.sello import (
     CadenaRota, SinPrueba, Verificacion, comprobar, leer_prueba, prueba, sellar, verificar,
+)
+
+
+AVISO_ANCLAR = (
+    "Anclar manda un hash de los lotes sin anclar a servidores públicos, que lo"
+    " incluyen en la cadena de bloques de Bitcoin. Es público, para siempre y no se"
+    " puede deshacer: nadie, tampoco tú, puede borrarlo. No sale ninguna nota ni el"
+    " hash de ningún lote, solo uno derivado de ellos; el servidor ve tu IP y la hora."
 )
 
 
@@ -51,6 +60,12 @@ def _hash(texto: str) -> str:
     if not re.fullmatch("[0-9a-f]{64}", hash):
         raise argparse.ArgumentTypeError("son 64 cifras hexadecimales")
     return hash
+
+
+def _cabecera(texto: str) -> bytes:
+    if not re.fullmatch("[0-9a-fA-F]{160}", texto.strip()):
+        raise argparse.ArgumentTypeError("son 160 cifras hexadecimales")
+    return bytes.fromhex(texto)
 
 
 def _argumentos() -> argparse.ArgumentParser:
@@ -115,6 +130,34 @@ def _argumentos() -> argparse.ArgumentParser:
     orden = comandos.add_parser("comprobar",
                                 help="comprobar una prueba, sin la base")
     orden.add_argument("archivo", metavar="ARCHIVO", help="lo que dio `prueba`")
+
+    # Sin abreviaturas: la confirmación se escribe entera.
+    orden = comandos.add_parser(
+        "anclar", parents=[comun], allow_abbrev=False,
+        help="PUBLICAR fuera un hash de los lotes; no se puede deshacer",
+        description=AVISO_ANCLAR,
+    )
+    orden.add_argument("--calendario", action="append", default=[], metavar="URL",
+                       help="servidor OpenTimestamps; se puede repetir. No hay"
+                       " ninguno por omisión: ver docs/anclaje.md")
+    orden.add_argument("--confirmo-publicar", action="store_true",
+                       help="sin esto no se publica nada")
+    orden = comandos.add_parser(
+        "anclajes", parents=[comun], allow_abbrev=False,
+        help="comprobar los recibos de lo anclado",
+        description="Comprueba los recibos sin usar la red, salvo con --completar.",
+    )
+    orden.add_argument("--completar", action="store_true",
+                       help="antes, pedir a los calendarios lo que falta de los"
+                       " recibos; usa la red, pero no publica nada nuevo")
+    orden.add_argument("--calendario", action="append", default=[], metavar="URL",
+                       help="con --completar, preguntar también a este, si es el"
+                       " del recibo")
+    orden.add_argument("--cabecera", action="append", default=[], metavar="HEX",
+                       type=_cabecera,
+                       help="cabecera de un bloque de Bitcoin, para contrastar")
+    orden.add_argument("--exportar", metavar="CARPETA",
+                       help="escribir ahí cada lote y su recibo .ots")
     return parser
 
 
@@ -269,6 +312,83 @@ def _comprobada(datos: dict) -> str:
     ))
 
 
+def _anclar(almacen: Almacen, args: argparse.Namespace) -> None:
+    from cotejo import anclaje
+
+    if not args.confirmo_publicar:
+        print(AVISO_ANCLAR)
+        print(f"Lotes sin anclar: {len(anclaje.pendientes(almacen))}")
+        _fallar("No se publicó nada. Para publicar: cotejo anclar --calendario URL"
+                " --confirmo-publicar")
+    hecho = anclaje.anclar(almacen, args.calendario, confirmado=True)
+    if not hecho.lotes:
+        print("No hay lotes sin anclar. No se publicó nada.")
+        return
+    for url, fallo in hecho.fallos:
+        print(f"{_legible(url)}: {_legible(fallo)}", file=sys.stderr)
+    if not hecho.aceptaron:
+        _fallar("No se pudo anclar: ningún calendario dio un recibo. Ojo: alguno pudo"
+                " recibir el hash aunque fallara su respuesta.")
+    print(f"Lotes anclados: {len(hecho.lotes)}")
+    print(f"Publicado en: {', '.join(map(_legible, hecho.aceptaron))}")
+    print("Los recibos están en la base, pendientes de Bitcoin. Dentro de un día:"
+          " cotejo anclajes --completar")
+
+
+def _revisado(revisado) -> str:
+    """Líneas de un recibo, diciendo solo lo que se comprobó."""
+    nombre = f"Lote {revisado.lote}"
+    lineas = [f"{nombre}: {_legible(revisado.problema)}"] if revisado.problema else []
+    for bloque in revisado.bloques:
+        if bloque.hora is None:
+            lineas.append(
+                f"{nombre}: su recibo lleva al bloque {bloque.altura} de Bitcoin, sin"
+                " contrastar. Debe tener esta raíz de Merkle:"
+                f" {bloque.raiz}"
+            )
+        else:
+            lineas.append(
+                f"{nombre}: ya existía el {_fecha(bloque.hora)} (hora del bloque, con"
+                f" horas de margen) si el bloque {bloque.altura} de Bitcoin es"
+                f" {bloque.hash}"
+            )
+    if revisado.pendientes and not revisado.bloques:
+        lineas.append(
+            f"{nombre}: pendiente en {', '.join(map(_legible, revisado.pendientes))};"
+            " todavía no prueba nada ante terceros"
+        )
+    return "\n".join(lineas)
+
+
+def _anclajes(almacen: Almacen, args: argparse.Namespace) -> None:
+    from cotejo import anclaje
+
+    if args.completar:
+        hecho = anclaje.completar(almacen, args.calendario)
+        for donde, fallo in hecho.fallos:
+            print(f"{_legible(donde)}: {_legible(fallo)}", file=sys.stderr)
+        print(f"Recibos completados: {hecho.completados}")
+    revision = anclaje.revisar(almacen, args.cabecera)
+    for revisado in revision.recibos:
+        print(_revisado(revisado))
+    if revision.sin_recibo:
+        print(f"Lotes sin anclar: {len(revision.sin_recibo)}")
+    if not revision.recibos:
+        print("Nada anclado. Ojo: si ya habías anclado, borraron los recibos o esta"
+              " no es la base.")
+    for hash in revision.ajenas:
+        print(f"La cabecera del bloque {hash} no es de ningún recibo.")
+    if args.exportar:
+        for archivo in anclaje.exportar(almacen, args.exportar):
+            print(f"Escrito: {archivo}")
+    if (
+        not revision.recibos
+        or revision.ajenas
+        or any(revisado.problema for revisado in revision.recibos)
+    ):
+        raise SystemExit(1)
+
+
 def _fallar(mensaje: str) -> NoReturn:
     print(mensaje, file=sys.stderr)
     raise SystemExit(1)
@@ -295,14 +415,25 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(f"no se pudo leer {args.fuentes}: {error}")
 
+    if args.comando in ("anclar", "anclajes"):
+        # Antes de abrir la base, y solo aquí: es un extra.
+        try:
+            from cotejo import anclaje
+        except ModuleNotFoundError as error:
+            if error.name.partition(".")[0] != "opentimestamps":
+                raise
+            parser.error("para anclar instala el extra: cotejo[anclaje]")
+        if args.comando == "anclar" and args.confirmo_publicar and not args.calendario:
+            parser.error("falta --calendario: no hay ninguno por omisión")
+
     destino = args.db or os.environ.get("COTEJO_DB") or "cotejo.db"
     if (
-        args.comando == "verificar"
+        args.comando in ("verificar", "anclar", "anclajes")
         and not destino.startswith(("postgresql://", "postgres://"))
         and not Path(destino).exists()
     ):
         # Abrirla la crearía vacía.
-        _fallar(f"No se pudo verificar: no existe la base {destino}")
+        _fallar(f"No se pudo abrir: no existe la base {destino}")
     try:
         almacen = abrir(destino)
     except ModuleNotFoundError as error:
@@ -345,6 +476,14 @@ def main(argv: list[str] | None = None) -> None:
             except CadenaRota as error:
                 _fallar(f"No se selló nada, los lotes están alterados: {error}."
                         " Mira `cotejo verificar`.")
+            return
+        if args.comando in ("anclar", "anclajes"):
+            try:
+                (_anclar if args.comando == "anclar" else _anclajes)(almacen, args)
+            except CadenaRota as error:
+                _fallar(f"Los lotes están alterados: {error}. Mira `cotejo verificar`.")
+            except (OSError, ValueError) as error:  # calendario, cabecera o carpeta
+                _fallar(f"No se pudo: {error}.")
             return
         if args.comando == "verificar":
             revision = verificar(almacen)

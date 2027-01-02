@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, SinVectores
+from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, Recibo, SinVectores
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -68,6 +68,12 @@ CREATE TABLE IF NOT EXISTS hojas (
     posicion INTEGER NOT NULL,
     hoja TEXT NOT NULL,
     UNIQUE (lote, posicion)
+);
+CREATE TABLE IF NOT EXISTS anclajes (
+    hash TEXT PRIMARY KEY,
+    lote INTEGER NOT NULL,
+    recibo BLOB NOT NULL,
+    enviado_en TEXT NOT NULL
 );
 """
 COLUMNAS = "url, fuente, titulo, texto, autor, fecha_declarada, visto_en, hash"
@@ -381,6 +387,21 @@ class AlmacenSQLite:
             "SELECT id, lote, posicion, hoja FROM hojas WHERE id = ?", (id,)
         ).fetchone()
         return fila and Hoja(*fila)
+
+    def guardar_recibo(self, recibo: Recibo) -> None:
+        with self._db:
+            self._db.execute(
+                "INSERT INTO anclajes (hash, lote, recibo, enviado_en)"
+                " VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (hash) DO UPDATE SET recibo = excluded.recibo",
+                (recibo.hash, recibo.lote, recibo.recibo, recibo.enviado_en),
+            )
+
+    def recibos(self) -> list[Recibo]:
+        filas = self._db.execute(
+            "SELECT hash, lote, recibo, enviado_en FROM anclajes ORDER BY lote, hash"
+        )
+        return [Recibo(*fila) for fila in filas]
 
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         with self._db:
