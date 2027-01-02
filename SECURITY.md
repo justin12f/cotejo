@@ -6,11 +6,8 @@ Usa el reporte privado de vulnerabilidades de GitHub: en la pestaña **Security*
 del repositorio, «Report a vulnerability»
 ([enlace directo](https://github.com/justin12f/cotejo/security/advisories/new)).
 
-> **Decisión abierta:** al escribir esto, el reporte privado está **desactivado**
-> en el repositorio y el botón no aparece. Quien lo administra debe activarlo
-> (*Settings → Code security → Private vulnerability reporting*). Mientras tanto,
-> abre un [issue](https://github.com/justin12f/cotejo/issues) que solo pida un
-> canal privado, **sin ningún detalle** del fallo.
+Hace falta una cuenta de GitHub. No abras un issue con detalles del fallo: los
+issues son públicos.
 
 Incluye en el reporte privado la versión o el commit, cómo reproducirlo y qué
 permite hacer. No adjuntes tu base ni datos de terceros; usa datos inventados.

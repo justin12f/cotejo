@@ -40,7 +40,7 @@ esperar() {  # esperar SEGUNDOS MENSAJE ORDEN...
         sleep 1
     done
 }
-ronda_terminada() { docker compose logs --no-log-prefix rondas | grep -q 'Ronda terminada'; }
+ronda_terminada() { docker compose logs --no-log-prefix rondas | grep 'Ronda terminada' > /dev/null; }
 
 paso "Construir y arrancar"
 docker compose build
@@ -58,9 +58,9 @@ fi
 paso "Una ronda de verdad contra el medio inventado"
 esperar 180 "la ronda no terminó" ronda_terminada
 docker compose logs --no-log-prefix rondas
-docker compose logs --no-log-prefix rondas | grep -q 'terminada con código 0' || fallar "la ronda falló"
+docker compose logs --no-log-prefix rondas | grep 'terminada con código 0' > /dev/null || fallar "la ronda falló"
 [[ $(consulta 'SELECT count(*) FROM notas') == 3 ]] || fallar "no hay 3 notas"
-docker compose exec -T rondas cotejo verificar | grep -q 'Selladas: 3' || fallar "no selló las 3"
+docker compose exec -T rondas cotejo verificar | grep 'Selladas: 3' > /dev/null || fallar "no selló las 3"
 
 paso "No se enciman dos rondas"
 # shellcheck disable=SC2016  # lo expande el sh del contenedor
@@ -106,7 +106,7 @@ paso "Perder notas y restaurar"
 consulta "DELETE FROM temas; DELETE FROM enlaces; DELETE FROM notas WHERE id = 1; UPDATE notas SET titulo = 'alterado' WHERE id = 2"
 despliegue/restaurar.sh compose "$copia"
 [[ $(consulta "$huella") == "$original" ]] || fallar "lo restaurado no es igual a lo copiado"
-docker compose run --rm -T --no-deps rondas cotejo verificar | grep -q 'Sin cambios a la vista' || fallar "verificar"
+docker compose run --rm -T --no-deps rondas cotejo verificar | grep 'Sin cambios a la vista' > /dev/null || fallar "verificar"
 
 paso "Restaurar en un servidor nuevo"
 docker compose down --volumes --timeout 5

@@ -57,7 +57,7 @@ compose)
     cd "$raiz"
     docker compose exec -T postgres pg_dump -U postgres -Fc cotejo > "$temporal/$nombre"
     # Que el índice se lea no prueba que restaure: eso lo prueba restaurar.sh.
-    docker compose exec -T postgres pg_restore --list < "$temporal/$nombre" | grep -q 'TABLE DATA public notas '
+    docker compose exec -T postgres pg_restore --list < "$temporal/$nombre" | grep 'TABLE DATA public notas ' > /dev/null
     ;;
 *)
     echo "Uso: $0 sqlite|compose" >&2
