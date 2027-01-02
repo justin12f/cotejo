@@ -113,11 +113,13 @@ def buscar(
     filas, total = almacen.pagina(
         texto, fuente=medio, antiguas=antiguas, limite=POR_PAGINA, desde=desde
     )
+    archivadas = almacen.del_archivo([fila.id for fila in filas])
     return {
         "total": total,
         "notas": [
             {
                 **_fila(fila),
+                "del_archivo": fila.id in archivadas,
                 "extracto": extracto(fila.texto),
                 "coincide_en": None if not texto
                 else "titulo" if fila.en_titulo else "extracto",
@@ -192,6 +194,7 @@ def nota(almacen: Almacen, id: int) -> dict | None:
     ]
     return {
         **_fila(almacen.fila(id)),
+        "del_archivo": bool(almacen.del_archivo([id])),
         "fecha_declarada": actual.fecha_declarada,
         "extracto": extracto(actual.texto),
         "palabras": len(actual.texto.split()),

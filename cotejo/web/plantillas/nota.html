@@ -14,6 +14,10 @@
   {% endif %}
   <p class="datos">Aquí solo va el principio, por derechos de autor; el texto tenía {{ p.cuantos(nota.palabras, "palabra", "palabras") }}. {{ p.original(nota.url) }}</p>
 
+  {% if nota.del_archivo %}
+  <p class="datos">Capturada del archivo del medio: Cotejo prueba que decía esto cuando la vio, no cuando se publicó.</p>
+  {% endif %}
+
   <dl class="ficha">
     <div><dt>La vimos</dt><dd>{{ p.hora(nota.visto_en) }} <span class="datos">({{ nota.visto_en|iso }})</span></dd></div>
     <div><dt>Fecha que da el medio</dt><dd>{% if nota.fecha_declarada %}{{ p.hora(nota.fecha_declarada) }}{% else %}No consta{% endif %}</dd></div>

@@ -26,7 +26,16 @@ while :; do
     codigo=0
     wait "$hijo" || codigo=$?
     echo "$(date -u +%FT%TZ) Ronda terminada con código $codigo. La siguiente, en $intervalo s."
-    sleep "$intervalo" &
-    hijo=$!
-    wait "$hijo"
+    # La espera se aprovecha para lo antiguo, si se pide: nunca junto a una ronda.
+    fin=$((SECONDS + intervalo))
+    if [[ ${COTEJO_HISTORICO:-0} == 1 ]]; then
+        "$(dirname "$0")/historico.sh" "$intervalo" &
+        hijo=$!
+        wait "$hijo" || echo "$(date -u +%FT%TZ) Archivo terminado con código $?."
+    fi
+    if ((fin > SECONDS)); then
+        sleep $((fin - SECONDS)) &
+        hijo=$!
+        wait "$hijo"
+    fi
 done

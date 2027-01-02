@@ -161,6 +161,19 @@ tuya:
 COTEJO_DB=/tmp/ensayo.db despliegue/restaurar.sh sqlite COPIA.db.gz
 ```
 
+## Capturar lo antiguo
+
+Con `COTEJO_HISTORICO=1` en `.env`, el servicio `rondas` usa la espera entre una
+ronda y otra para `cotejo historico`. Va despacio: las mismas pausas por medio y
+`robots.txt`. Se detiene si quedan menos de `COTEJO_MIN_LIBRE` GB (20).
+
+- El archivo ocupa disco (unos 20 KB por nota, 20 a 30 GB por millón) y cada copia
+  diaria lo repite: baja `COTEJO_COPIAS_MAX` antes de activarlo.
+- Por dónde va queda en `/estado/historico.json`. Si lo borras, relee los mapas pero
+  no vuelve a pedir las notas que ya están.
+- Al actualizar desde una versión anterior, la web avisa de base antigua hasta que
+  la primera ronda agrega la columna nueva.
+
 ## Comprobar todo
 
 ```sh

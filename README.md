@@ -25,6 +25,16 @@ Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio
 durante la ronda. El detalle está en [Trato con los sitios](#trato-con-los-sitios).
 
+## Lo antiguo
+
+`cotejo historico` recorre el sitemap de cada medio, de lo más nuevo a lo más viejo,
+con las mismas pausas y `robots.txt` que las rondas, y sigue donde iba. En compose se
+activa con `COTEJO_HISTORICO=1` en `.env` y corre entre una ronda y otra; se detiene
+si quedan menos de `COTEJO_MIN_LIBRE` GB (20). Lo capturado así queda marcado: prueba
+que la nota decía eso el día que se vio, no el día en que se publicó. No se revisita
+ni se agrupa en historias. No hay archivo para Infobae, Expansión, La Jornada,
+El Economista ni Quinto Elemento.
+
 ## Instalación
 
 Probado en Linux x86-64. Necesita Python 3.12 o más nuevo.

@@ -42,7 +42,7 @@ RUN groupadd --gid 10001 cotejo \
     && install -d -o cotejo -g cotejo /estado
 COPY --from=construccion /opt/obscura /opt/obscura
 COPY --from=construccion /opt/cotejo /opt/cotejo
-COPY despliegue/ronda.sh despliegue/rondas.sh /opt/despliegue/
+COPY despliegue/ronda.sh despliegue/rondas.sh despliegue/historico.sh /opt/despliegue/
 COPY fuentes.toml /app/fuentes.toml
 ENV PATH=/opt/cotejo/bin:/opt/obscura:/opt/despliegue:/usr/local/bin:/usr/bin:/bin \
     PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \

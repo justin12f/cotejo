@@ -81,6 +81,8 @@ services:
       COTEJO_INTERVALO: ${COTEJO_INTERVALO:-21600}
       COTEJO_LIMITE: ${COTEJO_LIMITE:-20}
       COTEJO_MAX_SEGUNDOS: ${COTEJO_MAX_SEGUNDOS:-10800}
+      COTEJO_HISTORICO: ${COTEJO_HISTORICO:-0}  # 1: capturar lo antiguo entre rondas
+      COTEJO_MIN_LIBRE: ${COTEJO_MIN_LIBRE:-20}
     volumes:
       - ./fuentes.toml:/app/fuentes.toml:ro
       - estado:/estado

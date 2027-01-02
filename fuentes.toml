@@ -1,8 +1,14 @@
 # Medios que Cotejo captura. descargador es opcional (por omisión: obscura).
+# `archivo` es el sitemap con lo antiguo (`cotejo historico`) y `archivo_incluye`
+# qué mapas seguir de un índice. Sin `archivo` solo se captura lo nuevo: de esos
+# no se halló uno que se pueda usar. `archivo_servidor` cambia el servidor de
+# las direcciones por el que usa el RSS.
 
 [[fuente]]
 nombre = "MCCI"
 rss = "https://contralacorrupcion.mx/feed/"
+archivo = "https://contralacorrupcion.mx/sitemaps.xml"
+archivo_incluye = '/post-sitemap\d*\.xml'
 
 [[fuente]]
 nombre = "Quinto Elemento Lab"
@@ -11,22 +17,33 @@ rss = "https://quintoelab.org/feed"
 [[fuente]]
 nombre = "Pie de Página"
 rss = "https://piedepagina.mx/feed/"
+archivo = "https://piedepagina.mx/sitemap.xml"
+archivo_incluye = '/post-sitemap\d*\.xml'
 
 [[fuente]]
 nombre = "Contralínea"
 rss = "https://contralinea.com.mx/feed/"
+archivo = "https://contralinea.com.mx/sitemap_index.xml"
+archivo_incluye = '/post-sitemap\d*\.xml'
 
 [[fuente]]
 nombre = "Aristegui Noticias"
 rss = "https://editorial.aristeguinoticias.com/feed/"
+archivo = "https://editorial.aristeguinoticias.com/sitemap_index.xml"
+archivo_servidor = "aristeguinoticias.com"
+archivo_incluye = '/post-sitemap\d*\.xml'
 
 [[fuente]]
 nombre = "Excélsior"
 rss = "https://www.excelsior.com.mx/rss"
+archivo = "https://www.excelsior.com.mx/sitemap-index.xml"
+archivo_incluye = '/sitemap-noticias-\d+\.xml'
 
 [[fuente]]
 nombre = "El Financiero"
 rss = "https://www.elfinanciero.com.mx/arc/outboundfeeds/rss/?outputType=xml"
+archivo = "https://www.elfinanciero.com.mx/arc/outboundfeeds/sitemap-index/?outputType=xml"
+archivo_incluye = '/sitemap\d?/\d{4}-\d\d-\d\d/'
 
 [[fuente]]
 nombre = "El Economista"
@@ -39,6 +56,8 @@ rss = "https://politica.expansion.mx/rss"
 [[fuente]]
 nombre = "López-Dóriga"
 rss = "https://lopezdoriga.com/feed/"
+archivo = "https://lopezdoriga.com/sitemap_index.xml"
+archivo_incluye = '/post-sitemap\d*\.xml'
 
 [[fuente]]
 nombre = "Infobae México"
@@ -47,14 +66,19 @@ rss = "https://www.infobae.com/arc/outboundfeeds/rss/category/mexico/?outputType
 [[fuente]]
 nombre = "Zeta Tijuana"
 rss = "https://zetatijuana.com/feed/"
+archivo = "https://zetatijuana.com/sitemap.xml"
 
 [[fuente]]
 nombre = "ZonaDocs"
 rss = "https://www.zonadocs.mx/feed/"
+archivo = "https://www.zonadocs.mx/wp-sitemap.xml"
+archivo_incluye = '/wp-sitemap-posts-post-\d+\.xml'
 
 [[fuente]]
 nombre = "Lado B"
 rss = "https://www.ladobe.com.mx/feed/"
+archivo = "https://www.ladobe.com.mx/sitemap_index.xml"
+archivo_incluye = '/post-sitemap\d*\.xml'
 
 [[fuente]]
 nombre = "Raíchali"
