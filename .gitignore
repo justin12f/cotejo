@@ -3,6 +3,7 @@ __pycache__/
 *.db
 .superpowers/
 *.egg-info/
+node_modules/
 
 # Claves y copias locales
 .env

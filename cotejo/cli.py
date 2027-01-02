@@ -23,6 +23,7 @@ from cotejo.descargar import obscura
 from cotejo.embeddings import embeber
 from cotejo.exportar.comando import NoExportado, exportar, registrar
 from cotejo.fuentes import leer_fuentes
+from cotejo.navegador import navegador
 from cotejo.ronda import Resumen, ronda
 from cotejo.sello import (
     CadenaRota, SinPrueba, Verificacion, comprobar, leer_prueba, prueba, sellar, verificar,
@@ -484,7 +485,7 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("para usar Postgres instala el extra: cotejo[postgres]")
     try:
         if args.comando == "ronda":
-            descargadores = {"obscura": obscura}
+            descargadores = {"obscura": obscura, "navegador": navegador}
             print(_resumen(ronda(
                 fuentes, almacen, descargadores, embeber,
                 limite=args.limite, umbral=args.umbral,

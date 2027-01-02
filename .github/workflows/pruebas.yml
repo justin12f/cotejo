@@ -50,7 +50,10 @@ jobs:
           echo "$RUNNER_TEMP/obscura" >> "$GITHUB_PATH"
       # Sin restricciones.txt: así se nota si una versión nueva rompe algo.
       - run: pip install '.[dev,web,postgres]'
-      - name: Pruebas, con SQLite, Postgres y Obscura
+      - name: Instalar lo que usa el descargador con Chrome
+        run: node --version && google-chrome --version && npm ci --ignore-scripts
+        working-directory: node
+      - name: Pruebas, con SQLite, Postgres, Obscura y Chrome
         env:
           COTEJO_TEST_PG: postgresql://postgres:desechable@127.0.0.1/pruebas
         run: pytest -ra

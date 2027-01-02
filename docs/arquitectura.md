@@ -52,7 +52,8 @@ de tiempo ([topes](../README.md#topes)).
 | `cortesia.py` | `robots.txt` (RFC 9309), pausas y agente `cotejo/0.1` |
 | `red.py` | Conexiones solo a direcciones públicas, con un plazo total |
 | `descargar.py` | Comprueba la URL y pide la página con `obscura mcp` |
-| `salida.py` | Proxy local por el que sale Obscura: solo llega al sitio de la página |
+| `navegador.py` | Alternativa a Obscura con Chrome, opcional ([detalle](navegador.md)) |
+| `salida.py` | Proxy local por el que sale el navegador: solo llega al sitio de la página |
 | `aislar.py` | Corre la limpieza y la lectura del RSS aparte, con tope de tiempo y memoria |
 | `limpiar.py` | Extrae con trafilatura y htmldate; calcula el hash del texto |
 | `deduplicar.py` | Compara con lo archivado |
