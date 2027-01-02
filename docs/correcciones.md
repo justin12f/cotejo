@@ -21,14 +21,14 @@ Cotejo guarda lo que vio.
 - **Errores (1 y 2):** abre un issue con la plantilla «Error en el archivo». Los
   issues son públicos.
 - **Datos personales (3):** **no escribas los datos, ni la URL o el título que te
-  identifiquen, en un issue.** Abre un issue con la plantilla «Retirada de datos
-  personales», que solo pide un canal privado. Si el repositorio tiene activado el
-  reporte privado, se puede usar en su lugar
-  ([aviso privado](https://github.com/justin12f/cotejo/security/advisories/new)),
-  aunque está pensado para fallos de seguridad.
+  identifiquen, en un issue.** Usa el
+  [aviso privado](https://github.com/justin12f/cotejo/security/advisories/new) de
+  GitHub, aunque esté pensado para fallos de seguridad: solo lo ven quienes
+  administran el repositorio. También puedes abrir un issue con la plantilla
+  «Retirada de datos personales», que solo pide un canal privado.
 
-> **Decisión abierta:** el canal privado definitivo. Hoy el reporte privado de
-> GitHub está desactivado, exige tener cuenta y no hay otro contacto publicado.
+> **Decisión abierta:** el canal privado definitivo. El aviso privado de GitHub
+> exige tener cuenta y no hay otro contacto publicado.
 
 ## Cómo se resolvería
 
@@ -113,7 +113,7 @@ notas.
 ## Decisiones abiertas
 
 - [ ] Aprobar, cambiar o descartar esta propuesta.
-- [ ] Canal privado para peticiones.
+- [ ] Canal privado para peticiones de quien no tiene cuenta de GitHub.
 - [ ] Quién decide y con qué criterios (interés público frente a la persona).
 - [ ] Plazos de respuesta, si se ofrece alguno.
 - [ ] Revisión legal según las leyes aplicables de protección de datos.

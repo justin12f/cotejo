@@ -1,0 +1,4 @@
+# El medio inventado de medio.py. Solo existe en la red interna de la prueba.
+[[fuente]]
+nombre = "Medio de prueba"
+rss = "http://medio:8080/feed"

@@ -17,7 +17,9 @@ Además, cuenta qué medio vimos primero y qué notas editó o retiró cada uno
 Todo corre en tu máquina y no usa servicios de pago, salvo `cotejo extraer`: es
 opcional, está apagado sin una clave de DeepSeek y, si lo usas, le manda texto de
 las notas y cuesta dinero. `cotejo web` abre en tu máquina unas páginas y una API
-para consultar el archivo, de solo lectura ([docs/web.md](docs/web.md)).
+para consultar el archivo, de solo lectura ([docs/web.md](docs/web.md)). Para
+tenerlo funcionando solo, con rondas periódicas y copias, ve
+[docs/despliegue.md](docs/despliegue.md).
 
 Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio
