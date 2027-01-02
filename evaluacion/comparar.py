@@ -145,6 +145,39 @@ def evaluar(
     return _uno(("cuerpo", Opcion("centroide", UMBRAL_TEMA))), resultados
 
 
+def sensibilidad(
+    asignada: dict[int, int], etiquetas: Etiquetas, grandes: int = 2
+) -> list[tuple[float, float, float]]:
+    """P, R y F1 del archivo: tal cual; sin las historias más grandes; y con
+    las dudosas contadas como distintas."""
+    todas = set(asignada)
+    mayores = sorted(etiquetas.historias, key=len, reverse=True)[:grandes]
+    return [
+        bcubed(asignada, etiquetas, todas),
+        bcubed(asignada, etiquetas, todas - {id for h in mayores for id in h}),
+        bcubed(asignada, Etiquetas(etiquetas.historias, []), todas),
+    ]
+
+
+def detalle(notas, matrices, etiquetas) -> None:
+    """Umbral por umbral, sobre el archivo entero: describe, no elige."""
+    medios = {n.id: n.medio for n in notas}
+    for nombre in ("cuerpo", "entradilla", "entidades", "entradilla+entidades"):
+        print(f"\n{nombre}, centroide (archivo entero)\n")
+        print("| Umbral | P | R | F1 | F1 sin las 2 mayores | F1 dudosas = distintas"
+              " | Mezcladas |\n|---|---|---|---|---|---|---|")
+        for umbral in UMBRALES:
+            asignada = agrupar_con(
+                notas, matrices[nombre], Opcion("centroide", umbral)
+            )
+            todo, sin, no = sensibilidad(asignada, etiquetas)
+            if todo[2] < 0.5:
+                continue
+            a, b = mezcladas(asignada, etiquetas, medios)
+            print(f"| {umbral:.2f} | {todo[0]:.3f} | {todo[1]:.3f} | {todo[2]:.3f}"
+                  f" | {sin[2]:.3f} | {no[2]:.3f} | {a}/{b} |")
+
+
 def _linea(r: Resultado, extra: str = "") -> str:
     o = r.opcion
     filtro = f"{o.dias} días" if o.dias else f"ent {o.entidades}" if o.entidades else "-"
@@ -195,10 +228,16 @@ def main() -> None:
     p.add_argument("--db", required=True, type=Path)
     p.add_argument("--cache", required=True, type=Path,
                    help="archivo de vectores de entradilla, fuera del repositorio")
+    p.add_argument("--detalle", action="store_true",
+                   help="solo la tabla por umbral, sin elegir nada")
     a = p.parse_args()
     etiquetas, base = leer()
     notas, vectores = leer_notas(a.db, base)
-    actual, resultados = evaluar(notas, matrices_de(notas, vectores, a.cache), etiquetas)
+    matrices = matrices_de(notas, vectores, a.cache)
+    if a.detalle:
+        detalle(notas, matrices, etiquetas)
+        return
+    actual, resultados = evaluar(notas, matrices, etiquetas)
     informe(actual, resultados)
 
 

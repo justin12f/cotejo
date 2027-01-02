@@ -300,3 +300,13 @@ def test_comparar_de_principio_a_fin(tmp_path, capsys):
     assert len(actual.ajuste) == len(actual.prueba) == 3
     comparar.informe(actual, resultados)
     assert "Criterio" in capsys.readouterr().out
+
+
+def test_sensibilidad_quita_grandes_y_cuenta_dudosas():
+    from evaluacion.comparar import sensibilidad
+    etiquetas = Etiquetas([[1, 2, 3], [4, 5]], [[4, 9]])
+    asignada = {1: 1, 2: 2, 3: 3, 4: 4, 5: 4, 9: 4}
+    todo, sin_grandes, dudas_no = sensibilidad(asignada, etiquetas, grandes=1)
+    assert todo == bcubed(asignada, etiquetas, set(asignada))
+    assert sin_grandes == (1.0, 1.0, 1.0)
+    assert dudas_no[0] == pytest.approx((1 / 2 + 1 / 2 + 0) / 3)
