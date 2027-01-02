@@ -1,8 +1,8 @@
 # Anclar fuera la prueba de existencia
 
 **Estado: preparado y apagado.** No se ha publicado ningún hash en ningún sitio.
-Solo se ha probado contra un calendario de mentira en la misma máquina. Falta que
-Justin decida (ver [La decisión](#la-decisión)).
+Solo se ha probado contra un calendario de mentira en la misma máquina. Falta
+decidir si se ancla (ver [La decisión](#la-decisión)).
 
 Consultado en documentación oficial el 1 de enero de 2027.
 
@@ -129,7 +129,7 @@ lote, no los que vienen después.
 
 ## La decisión
 
-Justin, hay que elegir una:
+Hay que elegir una:
 
 1. **Anclar con OpenTimestamps (recomendada).** Es gratis. A cambio, un hash que no
    revela nada queda publicado para siempre.

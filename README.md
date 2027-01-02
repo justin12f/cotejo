@@ -174,7 +174,7 @@ del anterior. `verificar` recalcula todo desde las notas, dice qué nota se alte
 o se borró y sale con código 1. **El autor no se sella:** si cambia, no se nota.
 La prueba no lleva el texto, solo su SHA-256.
 
-**Anclar es manual; Cotejo no publica nada.** La cadena vive en tu misma base:
+**Cotejo no publica ningún hash por su cuenta.** La cadena vive en tu misma base:
 quien la controle puede cambiar una nota y rehacer los lotes desde el suyo, o
 quitar los últimos, sin que `verificar` lo note. Para que cuente ante terceros:
 
@@ -185,6 +185,10 @@ quitar los últimos, sin que `verificar` lo note. Para que cuente ante terceros:
 
 Quien solo tiene el archivo de una prueba necesita que se haya publicado el hash
 **del lote de esa nota**: la prueba no incluye los lotes posteriores.
+
+También está preparado, y apagado, anclar los lotes en Bitcoin con OpenTimestamps.
+Solo publica si se lo confirmas y le das el servidor, no se puede deshacer y no se
+ha probado con un servidor real. Lee antes [docs/anclaje.md](docs/anclaje.md).
 
 Qué demuestra y qué no:
 

@@ -17,7 +17,7 @@ flowchart TD
     A --> B
     B --> S["sello: lotes con árbol de Merkle"]
     S --> B
-    S --> H["hash del lote: se publica fuera, a mano"]
+    S --> H["hash del lote: se publica fuera, solo si tú lo haces"]
     S --> P["prueba en JSON: se comprueba sin la base"]
 ```
 
@@ -54,6 +54,7 @@ sigue. Un 429, o tres 403 seguidos, cierran ese sitio durante la ronda.
 | `sello.py` | Lotes, verificación y pruebas |
 | `modelos.py` | `Fuente` y `Nota` |
 | `analisis/` | Qué medio vimos primero, ediciones y desapariciones; disputas con DeepSeek, opcional ([detalle](analisis.md)) |
+| `anclaje/` | Anclar lotes con OpenTimestamps; apagado ([detalle](anclaje.md)) |
 | `exportar/` | Metadatos, hashes y lotes a archivos, y un comprobador aparte ([detalle](exportar.md)) |
 | `almacen/` | Interfaz (`base.py`) y sus dos versiones: `sqlite.py`, `postgres.py` |
 
@@ -71,6 +72,7 @@ sigue. Un 429, o tres 403 seguidos, cierran ese sitio durante la ronda.
 | `comparaciones` | Disputas de cada historia que señaló DeepSeek | No |
 | `lotes` | Hash anterior, raíz, número de notas y fecha de sellado | Es la cadena |
 | `hojas` | Id y hash de cada nota sellada y su lugar | Es la cadena |
+| `anclajes` | Recibos de los lotes anclados; uno perdido no se puede volver a pedir | No |
 
 Con Postgres, `notas` guarda además el título y el texto en minúsculas
 (`titulo_plegado`, `texto_plegado`) para buscar, y el vector usa pgvector.
@@ -90,4 +92,6 @@ el camino hasta la raíz y el lote.
   nuevas, salvo para las notas que siguen a su original.
 - **DeepSeek**: opcional y de pago. Solo lo usa `cotejo extraer`, y solo con
   `DEEPSEEK_API_KEY`; recibe el título y el texto de las notas que compara.
+- **OpenTimestamps**: opcional (`cotejo[anclaje]`) y apagado. Solo lo usan
+  `cotejo anclar`, si se confirma, y `cotejo anclajes --completar`.
 - **Postgres** con pgvector: opcional.
