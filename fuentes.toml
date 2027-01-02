@@ -21,10 +21,6 @@ nombre = "Aristegui Noticias"
 rss = "https://editorial.aristeguinoticias.com/feed/"
 
 [[fuente]]
-nombre = "La Jornada"
-rss = "https://www.jornada.com.mx/rss/politica.xml"
-
-[[fuente]]
 nombre = "Excélsior"
 rss = "https://www.excelsior.com.mx/rss"
 
@@ -59,3 +55,31 @@ rss = "https://www.zonadocs.mx/feed/"
 [[fuente]]
 nombre = "Lado B"
 rss = "https://www.ladobe.com.mx/feed/"
+
+[[fuente]]
+nombre = "Raíchali"
+rss = "https://raichali.com/feed/"
+
+[[fuente]]
+nombre = "La Verdad Juárez"
+rss = "https://laverdadjuarez.com/feed/"
+
+[[fuente]]
+nombre = "Vanguardia"
+rss = "https://vanguardia.com.mx/rss.xml"
+
+[[fuente]]
+nombre = "La Orquesta"
+rss = "https://laorquesta.mx/feed/"
+
+[[fuente]]
+nombre = "LJA.MX"
+rss = "https://www.lja.mx/feed/"
+
+[[fuente]]
+nombre = "El Sur de Acapulco"
+rss = "https://suracapulco.mx/feed/"
+
+[[fuente]]
+nombre = "Página 3"
+rss = "https://pagina3.mx/feed/"
