@@ -73,6 +73,11 @@ class Hoja:
     hoja: str  # hash de la nota al sellarla
 
 
+def guardable(texto: str) -> str:
+    """Sin lo que una base no admite: NUL (Postgres) y sustitutos sueltos."""
+    return texto.replace("\0", "").encode("utf-8", "replace").decode("utf-8")
+
+
 class Almacen(Protocol):
     def guardar(self, nota: Nota) -> int:
         """Guarda la nota; si su hash es el de la última versión, devuelve ese id."""

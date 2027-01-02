@@ -11,13 +11,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from cotejo.red import urlopen
 
 NOMBRE = "cotejo"
 AGENTE = f"{NOMBRE}/0.1"
 PAUSA_SEGUNDOS = 2
 ESPERA_SEGUNDOS = 20
 TAMANO_ROBOTS = 500 * 1024
+MAXIMO_REGLAS = 20_000
+# A un sitio que pida más no se le visita: se respeta sin detener la ronda.
+MAXIMO_CRAWL_DELAY = 60
 
 
 class ErrorDescarga(Exception):
@@ -26,6 +31,10 @@ class ErrorDescarga(Exception):
     def __init__(self, mensaje: str, estado: int | None = None):
         super().__init__(mensaje)
         self.estado = estado
+
+
+class SitioOmitido(ErrorDescarga):
+    """El sitio pide una pausa mayor que la máxima: no se le visita."""
 
 
 def _uniforme(ruta: str) -> str:
@@ -62,12 +71,14 @@ class Reglas:
 
     No se usa `urllib.robotparser` porque no entiende los comodines.
     `pausa`: los segundos de `Crawl-delay`, o 0 si no lo pide.
+    Con más de MAXIMO_REGLAS no se puede saber qué pide: se toma por prohibido.
     """
 
     def __init__(self, texto: str):
-        # De cada agente, sus reglas (permite, patrón) y su pausa.
+        # Reglas (permite, patrón) y pausas de los dos agentes que importan.
         grupos: dict[str, tuple[list[tuple[bool, str]], list[float]]] = {}
-        agentes: list[str] = []
+        agentes: set[str] = set()
+        cuantas = 0
         cabecera = False  # la línea anterior era un User-agent
         for linea in texto.splitlines():
             campo, dos_puntos, valor = linea.partition("#")[0].partition(":")
@@ -76,15 +87,22 @@ class Reglas:
                 continue
             if campo == "user-agent":
                 if not cabecera:
-                    agentes = []
-                agentes.append(valor.partition("/")[0].strip().lower())
-                grupos.setdefault(agentes[-1], ([], []))
+                    agentes = set()
                 cabecera = True
+                agente = valor.partition("/")[0].strip().lower()
+                if agente in (NOMBRE, "*"):
+                    agentes.add(agente)
+                    grupos.setdefault(agente, ([], []))
             elif campo in ("allow", "disallow"):
                 cabecera = False
-                if valor:  # «Disallow:» vacío no prohíbe nada
+                if valor and agentes:  # «Disallow:» vacío no prohíbe nada
+                    cuantas += 1
+                    if cuantas > MAXIMO_REGLAS:
+                        self._reglas, self.pausa = [(False, "")], 0
+                        return
+                    regla = (campo == "allow", _uniforme(valor))
                     for agente in agentes:
-                        grupos[agente][0].append((campo == "allow", _uniforme(valor)))
+                        grupos[agente][0].append(regla)
             elif campo == "crawl-delay":
                 cabecera = False
                 try:
@@ -130,7 +148,7 @@ def turno(url: str) -> Iterator[None]:
     sitio = clave[1]
     if sitio in _ultimas:
         reglas = _cache_robots.get(clave)
-        pausa = max(PAUSA_SEGUNDOS, reglas.pausa if reglas else 0)
+        pausa = max(PAUSA_SEGUNDOS, min(reglas.pausa, MAXIMO_CRAWL_DELAY) if reglas else 0)
         falta = _ultimas[sitio] + pausa - time.monotonic()
         if falta > 0:
             time.sleep(falta)
@@ -186,5 +204,10 @@ def exigir_permiso(url: str) -> None:
     reglas = _robots(url)
     if reglas is None:
         raise ErrorDescarga(f"{url}: sin acceso a robots.txt, no se pide nada")
+    if reglas.pausa > MAXIMO_CRAWL_DELAY:
+        raise SitioOmitido(
+            f"{url}: robots.txt pide esperar {reglas.pausa:g} s entre peticiones y el"
+            f" máximo es {MAXIMO_CRAWL_DELAY}: no se visita"
+        )
     if not reglas.permite(url):
         raise ErrorDescarga(f"{url}: robots.txt no permite bajarla")

@@ -7,7 +7,9 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cotejo.almacen.base import Fila, Hoja, Lote, Miembro, NotaTema, SinVectores
+from cotejo.almacen.base import (
+    Fila, Hoja, Lote, Miembro, NotaTema, SinVectores, guardable,
+)
 from cotejo.embeddings import modelo_actual
 from cotejo.modelos import Nota, leer_fecha_declarada
 
@@ -386,7 +388,7 @@ class AlmacenSQLite:
         with self._db:
             self._db.execute(
                 "INSERT INTO errores (cuando, fuente, mensaje) VALUES (?, ?, ?)",
-                (_utc(datetime.now(timezone.utc)), fuente, mensaje),
+                (_utc(datetime.now(timezone.utc)), guardable(fuente), guardable(mensaje)),
             )
 
     def cerrar(self) -> None:

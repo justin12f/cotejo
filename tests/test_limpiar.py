@@ -3,6 +3,7 @@
 import hashlib
 import subprocess
 import sys
+import time
 import unicodedata
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -232,3 +233,24 @@ def test_importar_no_emite_avisos():
     )
 
     assert proceso.stderr == ""
+
+
+def test_aparte_da_lo_mismo():
+    html = _leer("nota_ejemplo.html")
+
+    assert modulo.limpiar_aparte(html, URL, "Diario Ejemplo", VISTO) == _limpiar(html)
+
+
+def test_una_pagina_demasiado_grande_no_se_limpia():
+    with pytest.raises(ValueError, match="pasa de"):
+        modulo.limpiar_aparte("x" * (modulo.MAXIMO_HTML + 1), URL, "Diario", VISTO)
+
+
+def test_una_pagina_que_atasca_la_limpieza_se_abandona(monkeypatch):
+    monkeypatch.setattr(modulo, "PLAZO_SEGUNDOS", 1)
+    html = _pagina(cuerpo=PARRAFO * 5 + "<time>2026-01-</time>" * 80_000)
+
+    inicio = time.monotonic()
+    with pytest.raises(TimeoutError):
+        modulo.limpiar_aparte(html, URL, "Diario", VISTO)
+    assert time.monotonic() - inicio < 10

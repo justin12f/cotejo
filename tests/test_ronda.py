@@ -7,8 +7,10 @@ from urllib.error import HTTPError
 
 import pytest
 
-from cotejo import descubrir, limpiar
+from cotejo import descargar, descubrir, limpiar
+from cotejo import ronda as modulo_ronda
 from cotejo.agrupar import temas
+from cotejo.cortesia import SitioOmitido
 from cotejo.descargar import ErrorDescarga, obscura
 from cotejo.modelos import Fuente
 from cotejo.ronda import ronda
@@ -162,14 +164,13 @@ def test_pagina_sin_texto_se_descarta(almacen, web):
 
 def test_un_fallo_del_extractor_queda_en_errores(almacen, web, monkeypatch):
     web.publicar(UNA, A, B)
-    extraer = limpiar.trafilatura.bare_extraction
 
-    def fallar(html, **opciones):
-        if opciones["url"] == A:
+    def fallar(html, url, *resto):
+        if url == A:
             raise RuntimeError("fallo interno")
-        return extraer(html, **opciones)
+        return limpiar.limpiar(html, url, *resto)
 
-    monkeypatch.setattr(limpiar.trafilatura, "bare_extraction", fallar)
+    monkeypatch.setattr(modulo_ronda, "limpiar_aparte", fallar)
 
     resumen = correr(almacen, web, fuentes=[UNA])
 
@@ -394,9 +395,9 @@ def test_ni_un_bloqueo_ni_la_portada_se_archivan_como_version(
         for i, t in enumerate(textos, 1)
     )
     monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda comando, **_: subprocess.CompletedProcess(comando, 0, salida, ""),
+        descargar,
+        "_ejecutar",
+        lambda comando, entrada: subprocess.CompletedProcess(comando, 0, salida, ""),
     )
     web.descargar = obscura
 
@@ -527,3 +528,109 @@ def test_la_ronda_anota_las_notas_que_no_pudo_sellar(almacen, web):
 
     assert (resumen.selladas, resumen.errores) == (0, 1)
     assert errores(almacen)[-1][0] == "Sello"
+
+
+def test_una_visita_sin_nota_no_detiene_la_ronda(almacen, web):
+    web.publicar(UNA, A, B)
+    correr(almacen, web, fuentes=[UNA])
+    id = almacen.id_ultima(A)
+    for tabla in ("temas", "hojas", "lotes", "notas"):
+        filtro = "" if tabla == "lotes" else f" WHERE id = {id}"
+        almacen._db.execute(f"DELETE FROM {tabla}{filtro}")
+    almacen._db.commit()
+    web.publicar(UNA, B)
+    web.pedidas.clear()
+
+    resumen = correr(almacen, web, fuentes=[UNA], horas=7)
+
+    assert web.pedidas == [B]
+    assert resumen.sin_cambios == 1
+
+
+def test_un_enlace_que_la_base_no_admite_no_detiene_la_ronda(
+    almacen, web, monkeypatch
+):
+    web.publicar(DOS, C)
+    web.paginas[A] = pagina("algo")
+    malo = "https://una.mx/\ud800\0"
+    lista = {UNA.nombre: [malo, A], DOS.nombre: [C]}
+    monkeypatch.setattr(modulo_ronda, "descubrir", lambda f: lista[f.nombre])
+
+    resumen = correr(almacen, web)
+
+    assert almacen.id_ultima(A) and almacen.id_ultima(C)
+    assert (resumen.nuevas, resumen.errores, resumen.selladas) == (2, 1, 2)
+
+
+def test_maximo_de_intentos_por_fuente(almacen, web, monkeypatch):
+    monkeypatch.setattr(modulo_ronda, "MAXIMO_INTENTOS", 3)
+    urls = muchas(UNA, 6)
+    web.publicar(UNA, *urls)
+    web.publicar(DOS, C)
+    for url in urls:
+        web.paginas[url] = RuntimeError("falla")
+
+    resumen = correr(almacen, web, limite=1)
+
+    assert web.pedidas == [*urls[:3], C]
+    assert (resumen.nuevas, resumen.errores) == (1, 4)  # tres notas y el aviso
+
+
+def test_lo_ya_archivado_no_gasta_intentos(almacen, web, monkeypatch):
+    monkeypatch.setattr(modulo_ronda, "MAXIMO_INTENTOS", 2)
+    web.publicar(UNA, *muchas(UNA, 4))
+
+    correr(almacen, web, fuentes=[UNA])
+    resumen = correr(almacen, web, fuentes=[UNA], horas=1)
+
+    assert web.pedidas == muchas(UNA, 4)
+    assert resumen.errores == 0
+
+
+def test_plazo_por_fuente(almacen, web, monkeypatch, reloj):
+    """Las revisitas no le quitan el tiempo a lo nuevo, ni una fuente a otra."""
+    viejas, nuevas = muchas(UNA, 3), [A, B]
+    web.publicar(UNA, *viejas)
+    correr(almacen, web, fuentes=[UNA])
+    web.publicar(UNA, *nuevas)
+    web.publicar(DOS, C)
+    web.pedidas.clear()
+    monkeypatch.setattr(modulo_ronda, "time", reloj)
+    descargar = web.descargar
+
+    def lenta(url):
+        reloj.sleep(modulo_ronda.PLAZO_FUENTE)
+        return descargar(url)
+
+    web.descargar = lenta
+    resumen = correr(almacen, web, horas=7)
+
+    assert web.pedidas == [viejas[0], nuevas[0], C]
+    assert resumen.errores == 2
+    # Lo que no dio tiempo a revisar sigue pendiente.
+    assert almacen.por_revisar(INICIO + timedelta(hours=7)) == viejas[1:]
+
+
+def test_un_sitio_que_pide_demasiada_pausa_se_omite_con_un_aviso(almacen, web):
+    urls = muchas(UNA, 5)
+    web.publicar(UNA, *urls)
+    web.publicar(DOS, C)
+    for url in urls:
+        web.paginas[url] = SitioOmitido("pide esperar 999 s")
+
+    resumen = correr(almacen, web)
+
+    assert web.pedidas == [urls[0], C]
+    assert (resumen.nuevas, resumen.errores) == (1, 2)
+
+
+def test_si_el_rss_pide_demasiada_pausa_no_se_piden_sus_notas(
+    almacen, red, reloj, monkeypatch
+):
+    red.cuerpos["https://una.mx/robots.txt"] = b"User-agent: *\nCrawl-delay: 9999"
+    bajadas = []
+
+    resumen = ronda([UNA], almacen, {"obscura": bajadas.append}, Vectores())
+
+    assert (bajadas, reloj.pausas, resumen.errores) == ([], [], 2)
+    assert red.urls() == ["https://una.mx/robots.txt"]

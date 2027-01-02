@@ -40,8 +40,7 @@ mira sus publicaciones.
 
 ```sh
 curl -LO https://github.com/h4ckf0r0day/obscura/releases/download/v0.3.0/obscura-x86_64-linux.tar.gz
-curl -LO https://github.com/h4ckf0r0day/obscura/releases/download/v0.3.0/SHA256SUMS
-grep ' obscura-x86_64-linux.tar.gz$' SHA256SUMS | sha256sum -c
+echo 'ec768f4ebe0148c32985e62114397a86974691e9f0364d14b24057aab4df1bdd  obscura-x86_64-linux.tar.gz' | sha256sum -c
 mkdir -p ~/.local/bin
 tar -xzf obscura-x86_64-linux.tar.gz -C ~/.local/bin   # ~/.local/bin en tu PATH
 obscura --version
@@ -207,12 +206,29 @@ fuera el texto. Revisa la versión antes de afirmar que un medio cambió algo.
 - Antes de pedir un RSS o una nota consulta el `robots.txt` del servidor, una vez
   por ronda. Si no puede leerlo (salvo un 404), no pide nada.
 - Entre el final de una petición a un servidor y la siguiente espera 2 segundos, o
-  lo que pida `Crawl-delay` si es más, sin tope. Una redirección se sigue sin
-  pausa, y el `robots.txt` de su destino se consulta después.
+  lo que pida `Crawl-delay` si es más, hasta 60. A un sitio que pida más de 60 no
+  se le visita: queda un aviso en `errores`. Una redirección se sigue sin pausa, y
+  el `robots.txt` de su destino se consulta después.
 - Cada nota son dos peticiones de la página: una comprobación y la de Obscura.
 - Obscura es un navegador: al abrir la página pide **por su cuenta**, seguidos y
-  sin consultar `robots.txt`, sus guiones, estilos, imágenes y marcos, también a
-  servidores de terceros. Todo va identificado como `cotejo/0.1`.
+  sin consultar `robots.txt`, sus guiones, estilos, imágenes y marcos. Todo va
+  identificado como `cotejo/0.1` y solo llega al servidor de la página, sus
+  subdominios o su dominio superior. Lo de terceros no se pide: si una página
+  necesita un guion ajeno para mostrar el texto, ese texto falta.
+
+### Topes
+
+Lo que se baja no es de fiar, así que cada paso tiene un límite. Lo que lo pasa
+queda en `errores` y la ronda sigue.
+
+| Qué | Límite |
+|---|---|
+| Direcciones | Solo públicas, también en redirecciones; se ignoran los proxies del entorno |
+| Una petición de Cotejo | 60 s en total |
+| Un RSS | 5 MB y sus primeros 500 enlaces |
+| Una página en Obscura | 60 s, 5 millones de caracteres, 200 conexiones, 50 MB de tráfico y unos 700 MB de memoria |
+| Limpiar una página o leer un RSS | 30 s y 512 MB, en un proceso aparte |
+| Un medio en una ronda | 200 intentos de notas nuevas y 30 min, más otros 30 min de revisitas |
 
 ## Postgres (opcional)
 

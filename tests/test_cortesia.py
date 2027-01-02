@@ -8,7 +8,10 @@ from urllib.error import HTTPError, URLError
 import pytest
 
 from cotejo import cortesia
-from cotejo.cortesia import ErrorDescarga, Reglas, abrir, exigir_permiso, turno
+from cotejo.aislar import aislar
+from cotejo.cortesia import (
+    ErrorDescarga, Reglas, SitioOmitido, abrir, exigir_permiso, turno,
+)
 
 URL = "https://ejemplo.mx/nota"
 ROBOTS = "https://ejemplo.mx/robots.txt"
@@ -33,6 +36,8 @@ def reglas(texto):
         ("User-agent: otro\nUser-agent: cotejo\nDisallow: /", "/nota", False),
         # Dos grupos para el mismo agente se suman.
         ("User-agent: *\nDisallow: /a\n\nUser-agent: *\nDisallow: /b", "/b", False),
+        ("User-agent: *\nUser-agent: cotejo\nDisallow: /a", "/a", False),
+        ("User-agent: cotejo\nUser-agent: cotejo\nDisallow: /a", "/a", False),
         # Comodines, que robotparser no entiende.
         ("User-agent: *\nDisallow: /*.pdf$", "/a/b.pdf", False),
         ("User-agent: *\nDisallow: /*.pdf$", "/a/b.pdf?x=1", True),
@@ -137,3 +142,53 @@ def test_robots_se_pide_una_vez_por_servidor(red):
         exigir_permiso(URL)
 
     assert red.urls() == [ROBOTS]
+
+
+def _permite(mitad):
+    texto = "user-agent:cotejo\n" * mitad + "disallow:/x\n" * mitad
+    return Reglas(texto).permite(URL)
+
+
+def test_un_robots_repetitivo_no_agota_la_memoria():
+    # 300 KB. En otro proceso y con tope: si falla, no se lleva la máquina.
+    assert aislar(_permite, 10_000, plazo=20, memoria=300 * 1024**2) is True
+
+
+def test_con_demasiadas_reglas_no_se_pide_nada():
+    texto = "User-agent: *\n" + "Allow: /\n" * (cortesia.MAXIMO_REGLAS + 1)
+
+    assert not reglas(texto).permite(URL)
+    # Las de otros agentes no cuentan.
+    assert reglas(texto.replace("*", "otro", 1)).permite(URL)
+
+
+@pytest.mark.parametrize("declarada", ["60.5", "999999999"])
+def test_un_sitio_que_pide_demasiada_pausa_se_omite(red, reloj, declarada):
+    red.cuerpos[ROBOTS] = f"User-agent: *\nCrawl-delay: {declarada}".encode()
+
+    for _ in range(2):
+        with pytest.raises(SitioOmitido, match="esperar"):
+            exigir_permiso(URL)
+
+    assert red.urls() == [ROBOTS]
+    assert reloj.pausas == []
+
+
+def test_la_pausa_maxima_se_respeta(red, reloj):
+    red.cuerpos[ROBOTS] = b"User-agent: *\nCrawl-delay: 60"
+    exigir_permiso(URL)
+    with abrir(URL):
+        pass
+
+    assert reloj.pausas == [60]
+
+
+def test_nunca_se_duerme_mas_del_maximo(red, reloj):
+    """Un destino de redirección se conoce cuando ya se le pidió algo."""
+    red.cuerpos[ROBOTS] = b"User-agent: *\nCrawl-delay: 999999999"
+    with pytest.raises(SitioOmitido):
+        exigir_permiso(URL)
+    with turno(URL):
+        pass
+
+    assert reloj.pausas == [60]
