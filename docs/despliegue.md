@@ -73,10 +73,11 @@ En rondas, una página que acapara memoria hasta que Obscura la abandona llevó 
 contenedor a 841 MB.
 
 Medido el 1 de enero de 2027 en un Intel Core Ultra 7 255H, con 2.5 GB para Ollama
-(no se ha medido con los 2.25 de ahora): el vector de un texto de 8000 caracteres, el máximo que se envía, tardó de 8.1 a 8.9 s
-(cuatro textos). Ollama llegó a ese tope y el sistema recuperó memoria de
-archivos sin cerrarlo; 1.5 GB no eran recuperables. Con un procesador más lento
-tardará más: Cotejo espera 120 s por vector y después deja la nota pendiente.
+(no se ha medido con los 2.25 de ahora): el vector de un texto de 8000 caracteres,
+el máximo que se envía, tardó de 8.1 a 8.9 s (cuatro textos). Ollama llegó a ese
+tope y el sistema recuperó memoria de archivos sin cerrarlo; 1.5 GB no eran
+recuperables. Con un procesador más lento tardará más: Cotejo
+espera 120 s por vector y después deja la nota pendiente.
 
 ### Qué está cerrado
 
@@ -84,7 +85,8 @@ tardará más: Cotejo espera 120 s por vector y después deja la nota pendiente.
   solo lectura. Su usuario de Postgres no es superusuario.
 - Solo la web publica un puerto, y solo en `127.0.0.1`. Postgres no publica
   ninguno ni tiene salida a internet; la web tampoco tiene salida.
-- Python, Postgres, Ollama y Obscura van fijados por su suma SHA-256.
+- Python, Postgres, Ollama, Obscura y las bibliotecas de Python van fijados por su
+  suma SHA-256.
 
 ## systemd de usuario
 
@@ -180,9 +182,18 @@ GitHub Actions corre lo mismo y todas las pruebas de Python, también con Postgr
   Postgres no abre el volumen de la anterior: copia antes y restaura en uno nuevo.
 - **Obscura:** la versión y las sumas de su `SHA256SUMS`, en `Dockerfile` y en
   `pruebas.yml`.
-- **Bibliotecas de Python:** vacía `despliegue/restricciones.txt` salvo
-  `setuptools`, construye y guarda ahí lo que dé
-  `docker compose run --rm --no-deps rondas pip freeze --exclude cotejo`.
+- **Bibliotecas de Python:** van en `despliegue/restricciones.txt` con sus sumas. Se
+  regenera con [uv](https://docs.astral.sh/uv/) y los comentarios del principio se
+  vuelven a poner a mano:
+
+  ```sh
+  echo 'setuptools==84.2.1' | uv pip compile pyproject.toml - --extra web --extra postgres \
+    --universal --python-version 3.13 --generate-hashes --no-annotate --no-header \
+    --output-file despliegue/restricciones.txt --upgrade
+  ```
+
+  GitHub Actions falla si alguna tiene un fallo de seguridad conocido (`pip-audit`);
+  puede pasar sin que nadie haya cambiado nada.
 
 Después corre `despliegue/prueba-local.sh`.
 

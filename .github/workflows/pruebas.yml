@@ -63,6 +63,8 @@ jobs:
         with:
           persist-credentials: false
       - run: shellcheck despliegue/*.sh
+      - name: Fallos conocidos en las bibliotecas de la imagen
+        run: pipx run pip-audit==2.10.1 --requirement despliegue/restricciones.txt --require-hashes --disable-pip
       - name: Unidades de systemd
         run: |
           mkdir "$RUNNER_TEMP/unidades"
