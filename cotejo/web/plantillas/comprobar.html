@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% import "piezas.html" as p %}
+{% set seccion = "comprobar" %}
+{% block titulo %}Comprobar una prueba{% endblock %}
+{% block contenido %}
+<h1>Comprobar una prueba</h1>
+{% if resultado %}
+<section class="resultado {{ "bien" if resultado.coherente else "mal" }}" aria-labelledby="resultado">
+  {% if not resultado.coherente %}
+  <h2 id="resultado">La prueba no es válida</h2>
+  <p>{{ resultado.motivo }}</p>
+  {% else %}
+  {% set nota, lote = resultado.nota, resultado.lote %}
+  <h2 id="resultado">La prueba es coherente</h2>
+  <p>La nota estaba en el lote que dice la prueba.
+  {% if resultado.lote_en_este_archivo %}Además, este archivo tiene ese lote.
+  {% elif resultado.lote_en_este_archivo is none %}No pudimos mirar si este archivo tiene ese lote.
+  {% else %}Pero este archivo no tiene ese lote: la prueba salió de otro, o el lote se borró o se rehízo.{% endif %}</p>
+  <p><strong>Falta un paso:</strong> cualquiera puede fabricar un lote coherente. Busca este hash donde se haya publicado fuera del archivo y con fecha:</p>
+  <p><code>{{ lote.hash }}</code></p>
+  <dl class="ficha">
+    <div><dt>Título</dt><dd>{{ p.titulo(nota.titulo) }}</dd></div>
+    <div><dt>Medio</dt><dd>{{ nota.fuente }}</dd></div>
+    <div><dt>Dirección</dt><dd class="larga">{{ nota.url }}</dd></div>
+    <div><dt>Vista, según el archivo</dt><dd>{{ nota.visto_en }}</dd></div>
+    <div><dt>Fecha que da el medio</dt><dd>{{ nota.fecha_declarada or "No consta" }}</dd></div>
+    <div><dt>Lote</dt><dd>{{ lote.lote }}, sellado según el archivo {{ lote.sellado_en }}</dd></div>
+    <div><dt>SHA-256 del texto</dt><dd><code>{{ nota.texto_sha256 }}</code></dd></div>
+  </dl>
+  <p class="datos">{{ resultado.alcance }}</p>
+  {% endif %}
+</section>
+{% endif %}
+<p>Sube el archivo que descargaste de una nota o pega su contenido. Se comprueba en el servidor y no se guarda.</p>
+<form class="comprobador" action="/comprobar" method="post" enctype="multipart/form-data">
+  <label for="archivo">Archivo de la prueba</label>
+  <input id="archivo" name="archivo" type="file" accept=".json,application/json">
+  <label for="texto">O pega aquí su contenido</label>
+  <textarea id="texto" name="texto" rows="8" spellcheck="false" autocomplete="off"></textarea>
+  <button>Comprobar</button>
+</form>
+<p class="datos">Si no quieres confiar en este sitio, hazlo en tu máquina: <code>cotejo comprobar ARCHIVO</code>.</p>
+{% endblock %}

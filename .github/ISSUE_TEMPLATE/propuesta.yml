@@ -1,0 +1,21 @@
+name: Propuesta
+description: Una mejora o una función nueva
+title: "propuesta: "
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qué problema resuelve
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Qué propones
+    validations:
+      required: true
+  - type: textarea
+    id: limites
+    attributes:
+      label: Riesgos o límites
+      description: ¿Afecta al sello, al trato con los sitios o a datos personales?

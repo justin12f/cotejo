@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% import "piezas.html" as p %}
+{% block titulo %}{{ p.titulo(nota.titulo) }}{% endblock %}
+{% block contenido %}
+<article>
+  <p class="migas">{{ nota.medio }} · Nota #{{ nota.id }}</p>
+  <h1>{{ p.titulo(nota.titulo) }}</h1>
+  {% if nota.relacion or nota.versiones > 1 %}
+  <p>{{ p.relacion(nota) }}{% if nota.version < nota.versiones %} <a href="/nota/{{ nota.versiones_guardadas[-1].id }}">Ver la más reciente</a>{% endif %}</p>
+  {% endif %}
+
+  {% if nota.extracto %}
+  <blockquote class="extracto"{% if nota.url|enlace %} cite="{{ nota.url }}"{% endif %}><p>{{ nota.extracto }}</p></blockquote>
+  {% endif %}
+  <p class="datos">Aquí solo va el principio, por derechos de autor; el texto tenía {{ p.cuantos(nota.palabras, "palabra", "palabras") }}. {{ p.original(nota.url) }}</p>
+
+  <dl class="ficha">
+    <div><dt>La vimos</dt><dd>{{ p.hora(nota.visto_en) }} <span class="datos">({{ nota.visto_en|iso }})</span></dd></div>
+    <div><dt>Fecha que da el medio</dt><dd>{% if nota.fecha_declarada %}{{ p.hora(nota.fecha_declarada) }}{% else %}No consta{% endif %}</dd></div>
+    {% if nota.historia %}
+    <div><dt>Historia</dt><dd><a href="/historia/{{ nota.historia }}">Ver la historia #{{ nota.historia }}</a></dd></div>
+    {% endif %}
+  </dl>
+
+  <section aria-labelledby="versiones">
+    <h2 id="versiones">Versiones</h2>
+    {% if nota.versiones == 1 %}
+    <p>Solo hemos visto una. Eso no descarta cambios: volvemos a mirar cada nota durante sus primeras 48 horas.</p>
+    {% else %}
+    <ol class="versiones">
+    {% for v in nota.versiones_guardadas %}
+      <li{% if v.id == nota.id %} class="actual"{% endif %}>
+        <h3>{% if v.id == nota.id %}Versión {{ v.version }} <span class="datos">(esta)</span>{% else %}<a href="/nota/{{ v.id }}">Versión {{ v.version }}</a>{% endif %}</h3>
+        {% if not v.legible %}
+        <p class="alerta">Esta versión no se puede leer: alguien cambió la base por fuera.</p>
+        {% else %}
+        <p class="datos">Vista el {{ p.hora(v.visto_en) }}, {{ p.cuantos(v.palabras, "palabra", "palabras") }}</p>
+        {% if v.cambios %}
+          {% set c = v.cambios %}
+          {% if c.titulo_antes is not none %}
+          <p class="cambio"><b>Título:</b> <del><span class="oculto">Quitado: </span>{{ p.titulo(c.titulo_antes) }}</del> <ins><span class="oculto">Agregado: </span>{{ p.titulo(v.titulo) }}</ins></p>
+          {% endif %}
+          {% if c.quitadas or c.agregadas %}
+          <p>Texto: {{ p.cuantos(c.quitadas, "palabra quitada", "palabras quitadas") }} y {{ p.cuantos(c.agregadas, "agregada", "agregadas") }}.</p>
+          {% else %}
+          <p>Las palabras del texto son las mismas.</p>
+          {% endif %}
+          {% if c.fragmentos %}
+          <ul class="cambios">
+          {% for f in c.fragmentos %}
+            <li class="cambio">{% if f.previo %}… {{ f.previo }} {% endif %}{% if f.quitado %}<del><span class="oculto">Quitado: </span>{{ f.quitado }}</del> {% endif %}{% if f.agregado %}<ins><span class="oculto">Agregado: </span>{{ f.agregado }}</ins> {% endif %}{% if f.luego %}{{ f.luego }} …{% endif %}</li>
+          {% endfor %}
+          </ul>
+          {% endif %}
+          {% if c.omitidos %}
+          <p class="datos">{{ "Hay" if c.fragmentos else "No se muestra lo cambiado:" }} {{ p.cuantos(c.omitidos, "cambio", "cambios") }}{{ " más que no se muestran" if c.fragmentos }}, por derechos de autor.</p>
+          {% endif %}
+        {% endif %}
+        {% endif %}
+      </li>
+    {% endfor %}
+    </ol>
+    <p class="datos">Un cambio también puede venir de cómo se limpió la página o de un aviso del sitio. Revisa el original antes de decir que el medio lo cambió.</p>
+    {% endif %}
+  </section>
+
+  {% if nota.copias_y_parecidas %}
+  <section aria-labelledby="copias">
+    <h2 id="copias">Copias y notas parecidas</h2>
+    <p class="datos">Las vimos después de esta. No dice quién copió a quién.</p>
+    <ul class="lista compacta">
+    {% for n in nota.copias_y_parecidas %}
+      <li><p class="medio">{{ n.medio }}</p><h3><a href="/nota/{{ n.id }}">{{ p.titulo(n.titulo) }}</a></h3><p class="datos">{{ "Copia exacta" if n.relacion.tipo == "copia" else "Texto parecido" }}, vista el {{ p.hora(n.visto_en) }}</p></li>
+    {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section aria-labelledby="sello">
+    <h2 id="sello">Prueba de existencia</h2>
+    {% if not nota.sello %}
+    <p>Todavía está sin sellar, así que no tiene prueba.</p>
+    {% elif not nota.sello.coincide %}
+    <p class="alerta">Esta nota cambió después de sellarla en el lote {{ nota.sello.lote }}, o el lote ya no está. No te fíes de lo que dice aquí.</p>
+    {% else %}
+    <p>Está sellada en el lote {{ nota.sello.lote }}. Con la prueba, cualquiera puede comprobar que estos datos estaban en ese lote, aunque la nota se borre de su sitio.</p>
+    <p><a class="boton" href="/nota/{{ nota.id }}/prueba.json" download>Descargar la prueba</a> <a href="/comprobar">Comprobar una prueba</a></p>
+    <p class="datos">Ante terceros solo cuenta si el hash del lote se publicó antes fuera de este archivo.</p>
+    {% endif %}
+    <dl class="hashes">
+      <div><dt>SHA-256 del texto</dt><dd><code>{{ nota.texto_sha256 }}</code></dd></div>
+      {% if nota.sello and nota.sello.hash %}
+      <div><dt>Hash del lote {{ nota.sello.lote }}</dt><dd><code>{{ nota.sello.hash }}</code></dd></div>
+      {% endif %}
+    </dl>
+  </section>
+</article>
+{% endblock %}

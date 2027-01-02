@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "piezas.html" as p %}
+{% set seccion = "historias" %}
+{% block titulo %}Historias recientes{% endblock %}
+{% block contenido %}
+{% if not seguido %}
+<div class="entrada">
+  <h1>Qué publicó cada medio, cuándo lo vimos y qué cambió después</h1>
+  {{ p.buscador() }}
+  {% if total %}
+  <p class="datos">{{ p.cuantos(total, "nota", "notas") }} de {{ p.cuantos(cuantos_medios, "medio", "medios") }}. La más reciente, vista el {{ p.hora(ultima) }}.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% if not total %}
+<p class="vacio">El archivo todavía está vacío. Las notas aparecen aquí después de la primera captura, que se hace con <code>cotejo ronda</code>.</p>
+{% else %}
+<section aria-labelledby="historias">
+  <div class="encabezado">
+    {% if seguido %}<h1 id="historias" class="h2">Historias anteriores</h1>{% else %}<h2 id="historias">Historias recientes</h2>{% endif %}
+    <ul class="opciones" aria-label="Qué historias ver">
+      <li><a href="/"{% if min_medios == 2 %} aria-current="true"{% endif %}>De varios medios</a></li>
+      <li><a href="/?medios=1"{% if min_medios == 1 %} aria-current="true"{% endif %}>Todas</a></li>
+    </ul>
+  </div>
+  {% if historias %}
+  <ol class="lista">
+  {% for h in historias %}
+    <li>
+      <h3><a href="/historia/{{ h.id }}">{{ p.titulo(h.titulo) }}</a></h3>
+      {{ p.medios(h.medios_independientes) }}
+      <p class="datos">{{ p.cuantos(h.medios_independientes|length, "medio independiente", "medios independientes") }}, {{ p.cuantos(h.total_notas, "nota", "notas") }}. {% if h.total_notas > 1 %}Del {{ p.hora(h.primera_vez) }} al {{ p.hora(h.ultima_vez) }}{% else %}Vista el {{ p.hora(h.primera_vez) }}{% endif %}</p>
+    </li>
+  {% endfor %}
+  </ol>
+  {% elif seguido %}
+  <p class="vacio">No hay historias anteriores.</p>
+  {% else %}
+  <p class="vacio">Ninguna historia tiene todavía {{ min_medios }} medios independientes o más. <a href="/?medios=1">Ver todas</a> o <a href="/buscar">ver las notas</a>.</p>
+  {% endif %}
+  {{ p.paginas(siguiente, con("/", medios=min_medios if min_medios != 2 else None), seguido, "Historias anteriores") }}
+</section>
+{% endif %}
+{% endblock %}

@@ -7,10 +7,34 @@ from datetime import datetime
 from typing import Protocol
 
 from cotejo.modelos import Nota
+from cotejo.analisis.tipos import Ausencia, Comparacion, Edicion, Extraccion
 
 
 class SinVectores(Exception):
     """No se rehace la agrupación: ninguna nota tiene vector del modelo actual."""
+
+
+class SinBase(Exception):
+    """Todavía no hay base: nadie ha guardado nada."""
+
+
+class BaseAntigua(Exception):
+    """A la base le faltan tablas; cualquier comando de `cotejo` las crea."""
+
+
+# Las que usa la web.
+TABLAS = ("notas", "enlaces", "temas", "lotes", "hojas")
+# Una consulta de la web no puede durar más.
+SEGUNDOS_LECTURA = 10
+
+
+def revisar_tablas(hay: set[str]) -> None:
+    """Lanza `SinBase` o `BaseAntigua` si no se puede leer con lo que hay."""
+    if "notas" not in hay:
+        raise SinBase
+    faltan = set(TABLAS) - hay
+    if faltan:
+        raise BaseAntigua(", ".join(sorted(faltan)))
 
 
 @dataclass
@@ -27,6 +51,25 @@ class Fila:
     version: int  # 1 es la primera que se guardó de esa URL
     versiones: int  # cuántas hay de esa URL
     primera_id: int  # id de la versión 1
+
+
+@dataclass
+class Resultado(Fila):
+    """Nota de un tramo de la búsqueda."""
+
+    texto: str
+    en_titulo: bool  # lo buscado está en el título
+
+
+@dataclass
+class Medio:
+    """Lo que hay guardado de un medio."""
+
+    nombre: str
+    notas: int  # direcciones distintas
+    versiones: int
+    primera: datetime  # cuándo se vio la primera
+    ultima: datetime
 
 
 @dataclass
@@ -71,6 +114,16 @@ class Hoja:
     lote: int
     posicion: int  # desde 0
     hoja: str  # hash de la nota al sellarla
+
+
+@dataclass
+class Recibo:
+    """Prueba de que el hash de un lote se publicó fuera (ver `cotejo.anclaje`)."""
+
+    hash: str  # del lote, en hexadecimal
+    lote: int  # qué número tenía al anclarlo
+    recibo: bytes  # archivo .ots
+    enviado_en: str  # según esta máquina: no prueba nada
 
 
 class Almacen(Protocol):
@@ -165,8 +218,81 @@ class Almacen(Protocol):
     def hoja_de(self, id: int) -> Hoja | None:
         """La hoja de una nota, aunque la nota ya no esté."""
 
+    def guardar_recibo(self, recibo: Recibo) -> None:
+        """Guarda un recibo; si ya había uno de ese hash, cambia solo su contenido."""
+
+    def recibos(self) -> list[Recibo]:
+        """Todos los recibos, por lote."""
+
+    # --- Para la web
+
+    def pagina(
+        self, texto: str = "", *, fuente: str | None = None, antiguas: bool = False,
+        limite: int = 20, desde: int = 0,
+    ) -> tuple[list[Resultado], int]:
+        """Un tramo de lo que daría `buscar`, y cuántas son en total.
+
+        Van primero las más nuevas, salvo con `antiguas`. Sin texto las da todas.
+        Si el tramo está vacío, el total es 0.
+        """
+
+    def fila(self, id: int) -> Fila | None:
+        """Una nota como sale en las búsquedas."""
+
+    def derivadas(self, id: int, limite: int) -> list[Fila]:
+        """Copias y parecidas enlazadas a una nota, por `visto_en`."""
+
+    def versiones_de(self, id: int) -> list[tuple[int, Nota | None]]:
+        """Versiones de la URL de una nota, por id; None si no se puede leer."""
+
+    def medios(self) -> list[Medio]:
+        """Resumen de cada medio, sin orden."""
+
+    def historias_recientes(
+        self, min_fuentes: int, antes: tuple[int, datetime] | None, limite: int
+    ) -> list[tuple[int, datetime]]:
+        """Historias y cuándo se vio su última nota, de la más reciente atrás.
+
+        Con `antes` sigue después de esa. Cuenta medios, no si son independientes.
+        """
+
+    def miembros_de(self, historias: list[int]) -> list[Miembro]:
+        """Notas de esas historias, por `visto_en`."""
+
+    def historia_de(self, id: int) -> int | None:
+        """La historia de una nota; None si no tiene."""
+
     def registrar_error(self, fuente: str, mensaje: str) -> None:
         """Guarda un error de captura."""
+
+    # --- Para el análisis
+
+    def registrar_ausencia(self, url: str, estado: int, cuando: datetime) -> None:
+        """Anota que la dirección respondió 404 o 410; sigue la ausencia abierta."""
+
+    def registrar_vuelta(self, url: str, cuando: datetime) -> None:
+        """Cierra la ausencia abierta de la dirección, si la hay."""
+
+    def ausencias(self, fuente: str | None = None) -> list[Ausencia]:
+        """Ausencias de un medio o de todos, por la primera visita fallida."""
+
+    def ediciones(self, fuente: str | None = None) -> list[Edicion]:
+        """Versiones posteriores a la primera, por `visto_en`."""
+
+    def notas_por_medio(self) -> dict[str, int]:
+        """Direcciones distintas de cada medio."""
+
+    def extracciones(self, notas: list[int]) -> dict[int, Extraccion]:
+        """Las extracciones que haya de esas notas, también las fallidas."""
+
+    def guardar_extraccion(self, extraccion: Extraccion) -> None:
+        """La guarda, salvo que ya haya una sin fallos: esa no se sustituye."""
+
+    def comparacion(self, historia: int) -> Comparacion | None:
+        """La última comparación de una historia."""
+
+    def guardar_comparacion(self, comparacion: Comparacion) -> None:
+        """Sustituye la comparación de esa historia."""
 
     def cerrar(self) -> None:
         """Libera la conexión."""

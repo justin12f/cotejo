@@ -527,3 +527,55 @@ def test_la_ronda_anota_las_notas_que_no_pudo_sellar(almacen, web):
 
     assert (resumen.selladas, resumen.errores) == (0, 1)
     assert errores(almacen)[-1][0] == "Sello"
+
+
+# --- Desapariciones
+
+
+@pytest.mark.parametrize("estado", [404, 410])
+def test_una_revisita_404_o_410_queda_como_ausencia(almacen, web, estado):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    original = web.paginas[A]
+    web.paginas[A] = ErrorDescarga("no está", estado)
+    correr(almacen, web, fuentes=[UNA], horas=7)
+
+    (ausencia,) = almacen.ausencias()
+    assert (ausencia.url, ausencia.estado, ausencia.vuelta) == (A, estado, None)
+    assert ausencia.primera == INICIO + timedelta(hours=7)
+    assert len(almacen.versiones(A)) == 1
+
+    web.paginas[A] = original
+    correr(almacen, web, fuentes=[UNA], horas=14)
+
+    (ausencia,) = almacen.ausencias()
+    assert ausencia.vuelta == INICIO + timedelta(hours=14)
+
+
+@pytest.mark.parametrize("estado", [None, 403, 429, 500, 503])
+def test_otros_fallos_no_son_ausencias(almacen, web, estado):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    web.paginas[A] = ErrorDescarga("fallo", estado)
+    correr(almacen, web, fuentes=[UNA], horas=7)
+
+    assert almacen.ausencias() == []
+
+
+def test_un_404_de_una_nota_nunca_archivada_no_es_ausencia(almacen, web):
+    web.publicar(UNA, A)
+    web.paginas[A] = ErrorDescarga("no está", 404)
+    correr(almacen, web, fuentes=[UNA])
+
+    assert almacen.ausencias() == []
+
+
+def test_una_pagina_sin_texto_no_cierra_la_ausencia(almacen, web):
+    web.publicar(UNA, A)
+    correr(almacen, web, fuentes=[UNA])
+    web.paginas[A] = ErrorDescarga("no está", 404)
+    correr(almacen, web, fuentes=[UNA], horas=7)
+    web.paginas[A] = "<html></html>"
+    correr(almacen, web, fuentes=[UNA], horas=14)
+
+    assert almacen.ausencias()[0].vuelta is None

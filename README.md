@@ -11,8 +11,13 @@ Tiene tres capas:
 3. **Prueba de existencia:** sella las notas en una cadena de hashes, para notar
    cambios y poder demostrar que una nota ya existía.
 
-Todo corre en tu máquina; no usa servicios de pago. No hay web, API ni análisis
-de afirmaciones.
+Además, cuenta qué medio vimos primero y qué notas editó o retiró cada uno
+([docs/analisis.md](docs/analisis.md)).
+
+Todo corre en tu máquina y no usa servicios de pago, salvo `cotejo extraer`: es
+opcional, está apagado sin una clave de DeepSeek y, si lo usas, le manda texto de
+las notas y cuesta dinero. `cotejo web` abre en tu máquina unas páginas y una API
+para consultar el archivo, de solo lectura ([docs/web.md](docs/web.md)).
 
 Cotejo se identifica como `cotejo/0.1`, respeta `robots.txt` y no rodea
 bloqueos: ante un 429, o tres 403 seguidos, deja de pedir notas a ese sitio
@@ -170,7 +175,7 @@ del anterior. `verificar` recalcula todo desde las notas, dice qué nota se alte
 o se borró y sale con código 1. **El autor no se sella:** si cambia, no se nota.
 La prueba no lleva el texto, solo su SHA-256.
 
-**Anclar es manual; Cotejo no publica nada.** La cadena vive en tu misma base:
+**Cotejo no publica ningún hash por su cuenta.** La cadena vive en tu misma base:
 quien la controle puede cambiar una nota y rehacer los lotes desde el suyo, o
 quitar los últimos, sin que `verificar` lo note. Para que cuente ante terceros:
 
@@ -181,6 +186,10 @@ quitar los últimos, sin que `verificar` lo note. Para que cuente ante terceros:
 
 Quien solo tiene el archivo de una prueba necesita que se haya publicado el hash
 **del lote de esa nota**: la prueba no incluye los lotes posteriores.
+
+También está preparado, y apagado, anclar los lotes en Bitcoin con OpenTimestamps.
+Solo publica si se lo confirmas y le das el servidor, no se puede deshacer y no se
+ha probado con un servidor real. Lee antes [docs/anclaje.md](docs/anclaje.md).
 
 Qué demuestra y qué no:
 
@@ -244,7 +253,7 @@ conexión: revísala antes de compartirla.
 ## Pruebas
 
 ```sh
-pip install '.[dev]'
+pip install '.[dev,web]'      # sin `web` se saltan las pruebas de la web
 pytest
 ```
 
@@ -253,7 +262,7 @@ No salen a internet. Las que usan Obscura lo prueban contra un servidor en
 con un usuario que pueda crear la extensión `vector`:
 
 ```sh
-pip install '.[dev,postgres]'
+pip install '.[dev,web,postgres]'
 COTEJO_TEST_PG='postgresql://usuario:contraseña@localhost/pruebas' pytest
 ```
 
@@ -315,8 +324,11 @@ escala; es Python puro y su costo crece con el archivo.
 
 ## Medios en la prueba
 
-De los 15 de `fuentes.toml`, 14 dieron notas en la primera ronda. Ninguna página
-descargada quedó sin texto.
+`fuentes.toml` tiene ahora 21 medios. Esta prueba es anterior y se hizo con 15:
+14 dieron notas en la primera ronda y ninguna página descargada quedó sin texto.
+Después se quitó La Jornada y se añadieron siete medios regionales; de cada uno
+se ha guardado una sola nota de prueba. El registro, con los medios que quedaron
+fuera y por qué, está en [docs/fuentes.md](docs/fuentes.md).
 
 | Medio | Notas (dos rondas) | Observaciones |
 |---|---|---|
@@ -328,7 +340,7 @@ descargada quedó sin texto.
 | Contralínea | 6 | Todo su RSS |
 | Pie de Página | 4 | Respondió 429 (demasiadas peticiones), también al RSS en la ronda 2 |
 | Quinto Elemento Lab | 3 | Su RSS traía páginas de prueba («Testing embed»); de cada una sale solo la entradilla, unos 500 caracteres |
-| La Jornada | 0 | Respondió 403 a las notas; se respeta |
+| La Jornada | 0 | Respondió 403 a las notas; se respeta. Ya no está en la lista |
 
 Ninguna URL quedó guardada dos veces. En esta muestra, «huachicol» salió en 7
 notas de **dos** medios (MCCI y Expansión Política), varias solo de pasada.
